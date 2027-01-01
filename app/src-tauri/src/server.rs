@@ -19,6 +19,18 @@ async fn stream_media(
     path: web::Path<(String, i32)>,
     data: web::Data<Arc<TelegramState>>,
 ) -> impl Responder {
+    if crate::desktop::enabled() {
+        let headers = req.headers();
+        let host_ok = headers.get("host").and_then(|v| v.to_str().ok())
+            .is_some_and(|v| matches!(v, "localhost:14201" | "127.0.0.1:14201"));
+        let origin_ok = headers.get("origin").and_then(|v| v.to_str().ok())
+            .is_some_and(crate::desktop::valid_origin);
+        let referer_ok = headers.get("referer").and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("http://localhost:8550/") || v.starts_with("http://127.0.0.1:8550/"));
+        if !host_ok || !(origin_ok || referer_ok) {
+            return HttpResponse::Forbidden().finish();
+        }
+    }
     let (folder_id_str, message_id) = path.into_inner();
     log::info!("stream_media request received for folder: {}, message_id: {}", folder_id_str, message_id);
 
@@ -71,7 +83,7 @@ async fn stream_media(
                                             .insert_header(("Content-Type", mime))
                                             .insert_header(("Content-Length", total_size.to_string()))
                                             .insert_header(("Accept-Ranges", "bytes"))
-                                            .insert_header(("Cache-Control", "public, max-age=3600"))
+                                            .insert_header(("Cache-Control", "private, no-store"))
                                             .streaming(stream)
                                     }
                                     RangeResult::Partial { start, end } => {
@@ -93,7 +105,7 @@ async fn stream_media(
                                             .insert_header(("Content-Length", content_length.to_string()))
                                             .insert_header(("Content-Range", format!("bytes {}-{}/{}", start, end, total_size)))
                                             .insert_header(("Accept-Ranges", "bytes"))
-                                            .insert_header(("Cache-Control", "public, max-age=3600"))
+                                            .insert_header(("Cache-Control", "private, no-store"))
                                             .streaming(stream)
                                     }
                                     RangeResult::Invalid => {
@@ -314,7 +326,13 @@ pub async fn start_server(state: Arc<TelegramState>, port: u16) -> std::io::Resu
 
     let server = HttpServer::new(move || {
         App::new()
-            .wrap(Cors::permissive())
+            .wrap(if crate::desktop::enabled() {
+                Cors::default()
+                    .allowed_origin("http://localhost:8550")
+                    .allowed_origin("http://127.0.0.1:8550")
+                    .allowed_methods(vec!["GET", "HEAD", "OPTIONS"])
+                    .allow_any_header()
+            } else { Cors::permissive() })
             .app_data(state_data.clone())
             .service(stream_media)
     })

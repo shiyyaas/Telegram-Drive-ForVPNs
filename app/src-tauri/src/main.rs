@@ -1,52 +1,50 @@
 use std::sync::Arc;
-use app_lib::{create_router, init_telegram_state, bandwidth::BandwidthManager, server, commands::try_auto_login};
+use app_lib::{create_router, init_telegram_state, bandwidth::BandwidthManager, server, commands::try_auto_login, desktop};
 
-#[tokio::main]
-async fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    let desktop_mode = args.iter().any(|arg| arg == "--desktop");
+    let no_browser = args.iter().any(|arg| arg == "--no-browser");
+    if desktop_mode {
+        desktop::configure()?;
+    }
     env_logger::init();
-    log::info!("Starting headless application server...");
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run(desktop_mode, no_browser))
+}
 
+async fn run(desktop_mode: bool, no_browser: bool) -> Result<(), Box<dyn std::error::Error>> {
     let telegram_state = init_telegram_state();
     let bw_manager = Arc::new(BandwidthManager::new());
-
-    // Auto-load session on startup if saved config and session exist
+    let port = if desktop_mode { desktop::PORT } else {
+        std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(8550)
+    };
+    let addr = if desktop_mode { format!("127.0.0.1:{port}") } else { format!("0.0.0.0:{port}") };
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    let state_for_actix = Arc::new(telegram_state.clone());
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        actix_rt::System::new().block_on(async move {
+            match server::start_server(state_for_actix, server::STREAMING_PORT).await {
+                Ok(server) => {
+                    let _ = ready_tx.send(Ok(()));
+                    let _ = server.await;
+                }
+                Err(e) => { let _ = ready_tx.send(Err(e)); }
+            }
+        });
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(15), ready_rx).await???;
     let state_for_auto_login = telegram_state.clone();
     tokio::spawn(async move {
         if let Err(e) = try_auto_login(&state_for_auto_login).await {
             log::warn!("Startup auto-login attempt finished with error: {}", e);
         }
     });
-
-    // Start Actix Streaming Server in background thread
-    let state_for_actix = Arc::new(telegram_state.clone());
-    std::thread::spawn(move || {
-        let sys = actix_rt::System::new();
-        sys.block_on(async move {
-            match server::start_server(state_for_actix, server::STREAMING_PORT).await {
-                Ok(server) => {
-                    log::info!("Actix streaming server running on port {}", server::STREAMING_PORT);
-                    server.await.ok();
-                }
-                Err(e) => log::error!("Streaming server failed: {}", e),
-            }
-        });
-    });
-
     let app = create_router(telegram_state, bw_manager);
-
-    let port = std::env::var("PORT")
-        .ok()
-        .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(8550);
-
-    let addr = format!("0.0.0.0:{}", port);
-    log::info!("Listening on http://{}", addr);
-
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .expect("Failed to bind TcpListener");
-
-    axum::serve(listener, app)
-        .await
-        .expect("Axum server error");
+    println!("Telegram Drive running at http://{addr}. Close this console or press Ctrl+C to stop.");
+    if desktop_mode && !no_browser {
+        if let Err(e) = desktop::open_browser() { eprintln!("Could not open browser: {e}. Open {}", desktop::URL); }
+    }
+    axum::serve(listener, app).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    Ok(())
 }

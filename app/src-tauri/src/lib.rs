@@ -2,6 +2,7 @@ pub mod models;
 pub mod commands;
 pub mod bandwidth;
 pub mod server;
+pub mod desktop;
 
 use std::sync::Arc;
 use std::collections::HashMap;
@@ -26,6 +27,9 @@ pub fn create_router(telegram_state: TelegramState, bw_manager: Arc<BandwidthMan
     };
 
     let api_router = Router::new()
+        .route("/health", get(|| async { "telegram-drive" }))
+        .route("/desktop/files", post(desktop::pick_files))
+        .route("/desktop/status", get(|| async { axum::Json(desktop::enabled()) }))
         .route("/connect", post(commands::cmd_connect))
         .route("/check-connection", get(commands::cmd_check_connection))
         .route("/logout", post(commands::cmd_logout))
@@ -57,11 +61,15 @@ pub fn create_router(telegram_state: TelegramState, bw_manager: Arc<BandwidthMan
     let serve_dir = ServeDir::new(&dist_path)
         .not_found_service(ServeFile::new(&index_path));
 
-    Router::new()
+    let router = Router::new()
         .nest("/api", api_router)
         .fallback_service(serve_dir)
-        .layer(CorsLayer::permissive())
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new());
+    if desktop::enabled() {
+        router.layer(axum::middleware::from_fn(desktop::guard))
+    } else {
+        router.layer(CorsLayer::permissive())
+    }
 }
 
 pub fn init_telegram_state() -> TelegramState {

@@ -169,6 +169,7 @@ pub async fn cmd_upload_file(
   };
 
   if client_opt.is_none() {
+    if crate::desktop::enabled() { return (StatusCode::UNAUTHORIZED, "Sign in before uploading").into_response(); }
     log::info!("[MOCK] Uploaded file {} to {:?}", path, folder_id);
     bw_state.add_up(size);
     return (StatusCode::OK, Json("Mock upload successful".to_string())).into_response();
@@ -250,7 +251,12 @@ pub async fn cmd_download_file(
   let state = &app_state.telegram;
   let bw_state = &app_state.bandwidth;
   let message_id = payload.message_id;
-  let save_path = payload.save_path;
+  let save_path = if crate::desktop::enabled() {
+    match crate::desktop::download_path(&payload.save_path) {
+      Ok(path) => path.to_string_lossy().into_owned(),
+      Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+  } else { payload.save_path };
 
   if !is_safe_path(&save_path) {
     return (StatusCode::BAD_REQUEST, "Invalid save path: path traversal detected".to_string()).into_response();
@@ -261,6 +267,7 @@ pub async fn cmd_download_file(
     state.client.lock().await.clone()
   };
   if client_opt.is_none() {
+    if crate::desktop::enabled() { return (StatusCode::UNAUTHORIZED, "Sign in before downloading").into_response(); }
     log::info!("[MOCK] Downloaded message {} from {:?} to {}", message_id, folder_id, save_path);
     if let Err(e) = std::fs::write(&save_path, b"Mock Content") {
       return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();

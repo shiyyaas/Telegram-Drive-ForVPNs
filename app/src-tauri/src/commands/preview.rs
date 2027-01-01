@@ -123,6 +123,12 @@ pub async fn cmd_get_preview(
                          }
                      }
                  }
+                 if crate::desktop::enabled() && lower_ext == "pdf" {
+                     return match std::fs::read(&save_path) {
+                         Ok(bytes) => (StatusCode::OK, Json(format!("data:application/pdf;base64,{}", general_purpose::STANDARD.encode(&bytes)))).into_response(),
+                         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+                     };
+                 }
                  log::info!("Returning path preview: {}", save_path_str);
                  return (StatusCode::OK, Json(save_path_str)).into_response();
              }

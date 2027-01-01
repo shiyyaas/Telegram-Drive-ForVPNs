@@ -99,6 +99,18 @@ This version includes specific backend enhancements to handle the high latency, 
                └─────────────────────────┘
 ```
 
+## Windows application
+
+The [Windows package workflow](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/workflows/windows-package.yml) remotely builds the React frontend and Rust backend, runs tests, smoke-tests the staged app, and uploads an unsigned per-user installer, a portable ZIP and SHA-256 checksums. No Telegram credentials are needed.
+
+- **Installer:** install, then open Telegram Drive from the Start menu.
+- **Portable:** extract the ZIP completely and run `Launch Telegram Drive.cmd`.
+- The packaged frontend opens in the default browser; keep the server console running and press Ctrl+C to stop it.
+- Desktop mode uses loopback ports 8550 and 14201. Existing processes using those ports must be stopped first.
+- Data defaults to `%LOCALAPPDATA%\TelegramDrive\data`. Downloads go into individual folders in `data\downloads`. Uninstalling does not remove this directory.
+- To reuse a previous local session, first back up the old data directory and stop the old application. Set `DATA_DIR` to the existing directory before running `TelegramDrive.exe --desktop`. There is no automatic migration or copying of credentials.
+- The workflow does not publish a GitHub Release automatically. Real Telegram sign-in, file transfers and playback need a manual acceptance test before public distribution.
+
 ## Getting Started
 
 ### Prerequisites
@@ -186,8 +198,8 @@ The repository contains source code and application assets only. Telegram stores
 
 - Keep `DATA_DIR` outside the repository when possible. Never commit Telegram session files, API credentials, personal photos, or local caches.
 - GitHub Actions validates the frontend and Rust backend from the committed sources. It does not require Telegram credentials or create a public release.
-- The original Tauri publishing workflows have been retired because the current backend is a headless Rust server. Desktop packaging will be addressed separately.
-- The headless REST server currently binds to all interfaces and has permissive cross-origin settings. Do not expose it to the public internet or untrusted networks. Local access hardening is required before distributing a desktop installer.
+- The original Tauri publishing workflows are retired. The Windows package uses the current Rust server and React frontend, with a local browser launcher.
+- The legacy development/server mode binds to all interfaces with permissive CORS; do not expose it to untrusted networks. Windows desktop mode restricts both backend ports to loopback and rejects cross-origin API requests.
 
 ## Open Source & License
 

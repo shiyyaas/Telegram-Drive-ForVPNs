@@ -1,0 +1,125 @@
+name: Windows package
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+      - name: Build frontend
+        working-directory: app
+        run: pnpm build
+      - name: Test backend
+        working-directory: app/src-tauri
+        run: cargo test --locked
+      - name: Build backend
+        working-directory: app/src-tauri
+        run: cargo build --locked --release
+      - name: Stage only application files
+        shell: pwsh
+        run: |
+          $version = (Get-Content app/package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid app version" }
+          $cargoVersion = (Select-String '^version = "([^"]+)"' app/src-tauri/Cargo.toml | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($version -ne $cargoVersion) { throw "Frontend/backend version mismatch" }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Path stage, artifacts, smoke-logs | Out-Null
+          Copy-Item app/src-tauri/target/release/app.exe stage/TelegramDrive.exe
+          Copy-Item app/src-tauri/icons/logo.ico stage/logo.ico
+          Copy-Item app/dist stage/dist -Recurse
+          Copy-Item packaging/windows/README.txt stage/README.txt
+          Copy-Item 'packaging/windows/Launch Telegram Drive.cmd' stage/
+          if (-not (Test-Path stage/dist/index.html)) { throw "Missing frontend" }
+          if (Get-ChildItem stage -Recurse -File | Where-Object { $_.Name -like 'telegram.session*' -or $_.Name -eq 'session_config.json' -or $_.Name -like '.env*' }) { throw "Unexpected private data in package" }
+      - name: Smoke test packaged server and local access controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DATA_DIR = Join-Path $env:RUNNER_TEMP 'telegram-drive-smoke-data'
+          $env:RUST_LOG = 'warn'
+          $stage = (Resolve-Path stage).Path
+          $logs = (Resolve-Path smoke-logs).Path
+          $proc = Start-Process (Join-Path $stage 'TelegramDrive.exe') -ArgumentList '--desktop','--no-browser' -WorkingDirectory $stage -RedirectStandardOutput "$logs/stdout.log" -RedirectStandardError "$logs/stderr.log" -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            $headers = @{ 'X-Telegram-Drive-Client' = 'local' }
+            for ($i = 0; $i -lt 40; $i++) {
+              if ($proc.HasExited) { throw "Backend exited with $($proc.ExitCode)" }
+              try {
+                $response = Invoke-WebRequest 'http://127.0.0.1:8550/api/health' -Headers $headers -TimeoutSec 2
+                if ($response.Content -eq 'telegram-drive') { $ready = $true; break }
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ready) { throw "Packaged server failed to start" }
+            $page = Invoke-WebRequest 'http://127.0.0.1:8550/' -TimeoutSec 5
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch '<html') { throw "Frontend missing" }
+            $state = Invoke-RestMethod 'http://127.0.0.1:8550/api/desktop/status' -Headers $headers
+            if ($state -ne $true) { throw "Desktop mode not enabled" }
+            $denied = Invoke-WebRequest 'http://127.0.0.1:8550/api/health' -SkipHttpErrorCheck
+            if ($denied.StatusCode -ne 403) { throw "Missing client header not rejected" }
+            $denied = Invoke-WebRequest 'http://127.0.0.1:8550/api/health' -Headers @{ 'X-Telegram-Drive-Client' = 'local'; 'Origin' = 'https://example.com' } -SkipHttpErrorCheck
+            if ($denied.StatusCode -ne 403) { throw "Cross-origin request not rejected" }
+            foreach ($port in @(8550,14201)) {
+              $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port)
+              if (-not $listeners -or ($listeners | Where-Object { $_.LocalAddress -ne '127.0.0.1' })) { throw "Port $port is not restricted to loopback" }
+            }
+            if (-not (Test-Path $env:DATA_DIR)) { throw "Local data directory missing" }
+            Write-Host 'Packaged server, frontend, isolated data directory and loopback checks passed.'
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+      - name: Create portable package
+        shell: pwsh
+        run: Compress-Archive -Path stage/* -DestinationPath "artifacts/TelegramDrive-$env:APP_VERSION-windows-x64-portable.zip"
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup not found" }
+          $stage = (Resolve-Path stage).Path
+          $output = (Resolve-Path artifacts).Path
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DStageDir=$stage" "/DOutputDir=$output" "packaging/windows/installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem artifacts -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TelegramDrive-windows-x64
+          path: artifacts/
+          if-no-files-found: error
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-smoke-logs
+          path: smoke-logs/
+          if-no-files-found: ignore

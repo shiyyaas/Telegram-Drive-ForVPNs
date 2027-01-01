@@ -16,6 +16,7 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise
 
   const headers = {
     'Content-Type': 'application/json',
+    'X-Telegram-Drive-Client': 'local',
     ...(options.headers || {}),
   };
 
@@ -52,6 +53,8 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise
 }
 
 export const api = {
+  isDesktop: () => fetchApi<boolean>('/desktop/status'),
+  pickDesktopFiles: () => fetchApi<string[]>('/desktop/files', { method: 'POST' }),
   // Auth & Connection
   getAuthStatus: () =>
     fetchApi<{ authenticated: boolean }>('/auth/status', {

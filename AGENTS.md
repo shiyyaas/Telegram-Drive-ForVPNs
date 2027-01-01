@@ -111,4 +111,10 @@ The backend is specifically engineered for unreliable or high-latency VPN tunnel
 - Keep local Telegram sessions, API credentials, personal files, previews, thumbnails, generated builds and dependency caches out of Git and remote build contexts. Use a local `DATA_DIR` outside the checkout when possible.
 - Retain source, application icons/assets, lockfiles, documentation and original-project attribution. Do not rewrite Git history as part of routine cleanup.
 - GitHub Actions validates the frontend with frozen pnpm installs and the Rust backend with locked Cargo dependencies. It does not publish releases or use personal Telegram data.
-- Do not reintroduce the obsolete Tauri publishing workflows without an explicit desktop packaging decision. Docker media streaming requires separate validation; the current REST server must not be exposed to untrusted networks.
+- The Windows package workflow builds the existing headless Rust backend and React frontend together; it does not restore the obsolete Tauri packaging. Docker media streaming requires separate validation; the current REST server must not be exposed to untrusted networks.
+
+## Windows Packaging
+
+- `packaging/windows/` contains the portable launcher and per-user Inno Setup installer definition. The Windows workflow stages only compiled assets and the executable.
+- Desktop mode uses `--desktop`, fixed loopback ports, a local data directory outside the install folder, native file selection and same-origin API controls. Never package existing data or sessions.
+- Validate compilation, Rust tests, package startup, access controls and distinct data storage in CI. Actual Telegram login, uploads, downloads, PDF preview and playback require a local acceptance test. Public releases are separate from CI artifacts.

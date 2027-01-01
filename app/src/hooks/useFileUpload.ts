@@ -62,6 +62,20 @@ export function useFileUpload(activeFolderId: number | null, store: Store | null
     // Opens browser file picker for upload (stable callback reference)
     const handleManualUpload = useCallback(async () => {
         try {
+            if (await api.isDesktop()) {
+                const paths = await api.pickDesktopFiles();
+                if (paths.length > 0) {
+                    const newItems: QueueItem[] = paths.map(path => ({
+                        id: Math.random().toString(36).substring(2, 9),
+                        path,
+                        folderId: activeFolderIdRef.current,
+                        status: 'pending'
+                    }));
+                    setUploadQueue(prev => [...prev, ...newItems]);
+                    toast.info(`Queued ${paths.length} file(s) for upload`);
+                }
+                return;
+            }
             const input = document.createElement('input');
             input.type = 'file';
             input.multiple = true;
