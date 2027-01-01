@@ -99,6 +99,25 @@ export function useFileUpload(activeFolderId: number | null, store: Store | null
         }
     }, []);
 
+    useEffect(() => {
+        const onNativeDrop = (event: Event) => {
+            const detail = (event as CustomEvent<unknown>).detail;
+            if (!Array.isArray(detail)) return;
+            const paths = detail.filter((path): path is string => typeof path === 'string' && path.length > 0);
+            if (paths.length === 0) return;
+            const items: QueueItem[] = paths.map(path => ({
+                id: Math.random().toString(36).substring(2, 9),
+                path,
+                folderId: activeFolderIdRef.current,
+                status: 'pending'
+            }));
+            setUploadQueue(prev => [...prev, ...items]);
+            toast.info(`Queued ${paths.length} file(s) for upload`);
+        };
+        window.addEventListener('td-native-drop', onNativeDrop);
+        return () => window.removeEventListener('td-native-drop', onNativeDrop);
+    }, []);
+
     const { isDragging } = useFileDrop();
 
     return {

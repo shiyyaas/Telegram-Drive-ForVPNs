@@ -31,3 +31,11 @@ CompiledApps/
 *.log
 Error.html
 **/LatestError.html
+
+# Generated Tauri desktop payload and bundles
+/desktop/src-tauri/target/
+/desktop/src-tauri/payload/
+/desktop/src-tauri/icons/
+/desktop/src-tauri/gen/
+/desktop/artifacts/
+desktop/smoke-logs/

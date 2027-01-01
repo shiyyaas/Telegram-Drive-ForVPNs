@@ -118,3 +118,7 @@ The backend is specifically engineered for unreliable or high-latency VPN tunnel
 - `packaging/windows/` contains the portable launcher and per-user Inno Setup installer definition. The Windows workflow stages only compiled assets and the executable.
 - Desktop mode uses `--desktop`, fixed loopback ports, a local data directory outside the install folder, native file selection and same-origin API controls. Never package existing data or sessions.
 - Validate compilation, Rust tests, package startup, access controls and distinct data storage in CI. Actual Telegram login, uploads, downloads, PDF preview and playback require a local acceptance test. Public releases are separate from CI artifacts.
+
+## Native Windows Desktop (Tauri 2)
+
+The native shell lives in `desktop/src-tauri/` and bundles the existing headless server and compiled React frontend as resources. Do not replace the old browser-based release until native acceptance testing is complete. Desktop builds run in GitHub Actions; commit the generated Tauri Cargo lockfile after validation. No signing keys or Telegram data are used for CI. Remote IPC permissions remain disabled; the local API and ordinary browser workflow are preserved. Signed automatic updates require a separate signing decision.

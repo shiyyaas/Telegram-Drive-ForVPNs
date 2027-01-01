@@ -1,0 +1,154 @@
+name: Tauri desktop Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'app/**'
+      - '.github/workflows/tauri-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+      - name: Build React
+        working-directory: app
+        run: pnpm build
+      - name: Verify Rust backend
+        working-directory: app/src-tauri
+        run: cargo test --locked
+      - name: Build backend
+        working-directory: app/src-tauri
+        run: cargo build --release --locked
+      - name: Stage backend and frontend for Tauri
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory desktop/src-tauri/payload,desktop/src-tauri/icons,desktop/artifacts | Out-Null
+          Copy-Item app/src-tauri/target/release/app.exe desktop/src-tauri/payload/TelegramDriveBackend.exe
+          Copy-Item app/dist desktop/src-tauri/payload/dist -Recurse
+          Copy-Item app/src-tauri/icons/logo.ico desktop/src-tauri/icons/icon.ico
+          if (-not (Test-Path desktop/src-tauri/payload/dist/index.html)) { throw "Frontend missing" }
+          if (Get-ChildItem desktop/src-tauri/payload -Recurse -File | Where-Object { $_.Name -like 'telegram.session*' -or $_.Name -eq 'session_config.json' -or $_.Name -like '.env*' }) { throw "Unexpected private data" }
+      - name: Resolve Tauri lockfile
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: |
+          if (-not (Test-Path Cargo.lock)) { cargo generate-lockfile; if ($LASTEXITCODE -ne 0) { throw "Lockfile generation failed" } }
+          cargo check --locked
+      - name: Build native installer
+        working-directory: desktop
+        shell: pwsh
+        run: pnpm dlx @tauri-apps/cli@2 build --bundles nsis -- --locked
+      - name: Test installation, WebView startup and shutdown
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
+          if (-not $setup) { throw "Installer missing" }
+          $install = Join-Path $env:RUNNER_TEMP 'td-native-install'
+          $env:DATA_DIR = Join-Path $env:RUNNER_TEMP 'td-native-smoke-data'
+          $env:TD_SMOKE_MARKER = Join-Path $env:RUNNER_TEMP 'td-webview-ready.txt'
+          $installer = Start-Process $setup.FullName -ArgumentList "/S /D=$install" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer failed: $($installer.ExitCode)" }
+          $exe = Get-ChildItem $install -Recurse -Filter 'telegram-drive-desktop.exe' | Select-Object -First 1
+          if (-not $exe) { throw "Installed executable missing" }
+          $proc = Start-Process $exe.FullName -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              if ($proc.HasExited) { throw "Native application exited: $($proc.ExitCode)" }
+              if (Test-Path $env:TD_SMOKE_MARKER) { $ready = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw "WebView failed to complete page load" }
+            $res = Invoke-WebRequest 'http://localhost:8550/api/health' -Headers @{'X-Telegram-Drive-Client'='local'}
+            if ($res.Content -ne 'telegram-drive') { throw "Backend health check failed" }
+            foreach ($port in @(8550,14201)) {
+              $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port)
+              if (-not $listeners -or ($listeners | Where-Object LocalAddress -ne '127.0.0.1')) { throw "Port $port not restricted to loopback" }
+            }
+            $proc.Refresh()
+            if (-not $proc.CloseMainWindow()) { throw "Unable to close native window" }
+            if (-not $proc.WaitForExit(15000)) { throw "Desktop app did not exit on close" }
+            for ($i = 0; $i -lt 10; $i++) {
+              $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 8550,14201 -ErrorAction SilentlyContinue)
+              if ($listeners.Count -eq 0) { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($listeners.Count -ne 0) { throw "Backend remained running after desktop closed" }
+            if (-not (Test-Path $env:DATA_DIR)) { throw "Isolated data directory missing" }
+            Write-Host 'Native window loaded, backend responded, and both listeners stopped on close.'
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+          Copy-Item $setup.FullName desktop/artifacts/
+          Get-ChildItem desktop/artifacts -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content desktop/artifacts/SHA256SUMS.txt -Encoding ascii
+      - name: Upload native desktop installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: TelegramDrive-Tauri-Windows-x64
+          path: desktop/artifacts/
+          if-no-files-found: error
+      - name: Upload Tauri lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tauri-Cargo-lock
+          path: desktop/src-tauri/Cargo.lock
+          if-no-files-found: ignore
+      - name: Collect runner-only logs
+        if: always()
+        shell: pwsh
+        run: |
+          $logDir = Join-Path $env:LOCALAPPDATA 'TelegramDrive/logs'
+          if (Test-Path $logDir) { Copy-Item $logDir desktop/smoke-logs -Recurse }
+      - name: Upload isolated smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tauri-smoke-logs
+          path: desktop/smoke-logs/
+          if-no-files-found: ignore
+
+  save-lock:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tauri-Cargo-lock
+          path: desktop/src-tauri
+      - name: Commit generated lockfile only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add desktop/src-tauri/Cargo.lock
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Lock validated Tauri desktop dependencies'
+          git push origin HEAD:main

@@ -99,6 +99,10 @@ This version includes specific backend enhancements to handle the high latency, 
                └─────────────────────────┘
 ```
 
+## Native Windows desktop (Tauri 2)
+
+A separate native application window is under development in [desktop/](desktop/README.md). It bundles the same React frontend and headless Rust backend, automatically manages the local backend, and includes native drag and drop and a tray menu. The existing v1.1.8 browser-based package remains available. See [native desktop builds](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/workflows/tauri-desktop.yml).
+
 ## Windows application
 
 The [Windows package workflow](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/workflows/windows-package.yml) remotely builds the React frontend and Rust backend, runs tests, smoke-tests the staged app, and uploads an unsigned per-user installer, a portable ZIP and SHA-256 checksums. No Telegram credentials are needed.
