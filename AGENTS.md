@@ -61,7 +61,7 @@ This document serves as the canonical reference for AI agents and human develope
 
 ### Docker Deployment
 * **Build image**: `docker build -t telegram-drive .`
-* **Run container**: `docker run -p 8550:8550 -v telegram_data:/app/data telegram-drive`
+* **Run container**: `docker run -p 127.0.0.1:8550:8550 -v telegram_data:/app/data telegram-drive`
 
 ---
 
@@ -75,7 +75,7 @@ This document serves as the canonical reference for AI agents and human develope
 ### Environment Variables
 * `PORT`: Axum web server listening port (default: `8550`).
 * `STATIC_DIR`: Path to compiled frontend dist directory (`app/dist`). When provided, Axum serves the SPA interface directly.
-* `DATA_DIR`: Directory where `telegram.session` SQLite database, `session_config.json`, and `thumbnails/` cache are stored (defaults to system app data directory or `/app/data` in Docker).
+* `DATA_DIR`: Directory where `telegram.session` SQLite database, `session_config.json`, and `thumbnails/` cache are stored (defaults to relative `data/` directory or `/app/data` in Docker).
 * `RUST_LOG`: Logging directive level (e.g. `info`, `debug`).
 
 ---
@@ -105,3 +105,10 @@ The backend is specifically engineered for unreliable or high-latency VPN tunnel
 ## Context Progress & Implementation Status
 
 * **Client-Side Media Categorization Filter**: Implemented pure client-side media filtering (All, Videos, Photos) in `FileExplorer.tsx` using React `useMemo` caching to filter extensions (`.mp4`, `.mkv`, `.avi`, `.mov`, `.webm` for videos; `.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.heic` for photos) without triggering network re-fetches over VPN connections. Includes natural fallback state for empty filter results.
+
+## Repository Hygiene and Remote Builds
+
+- Keep local Telegram sessions, API credentials, personal files, previews, thumbnails, generated builds and dependency caches out of Git and remote build contexts. Use a local `DATA_DIR` outside the checkout when possible.
+- Retain source, application icons/assets, lockfiles, documentation and original-project attribution. Do not rewrite Git history as part of routine cleanup.
+- GitHub Actions validates the frontend with frozen pnpm installs and the Rust backend with locked Cargo dependencies. It does not publish releases or use personal Telegram data.
+- Do not reintroduce the obsolete Tauri publishing workflows without an explicit desktop packaging decision. Docker media streaming requires separate validation; the current REST server must not be exposed to untrusted networks.

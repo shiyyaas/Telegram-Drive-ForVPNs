@@ -1,21 +1,32 @@
-# Node
+# Node / frontend
 node_modules/
-/app/.npm-cache/
+.npm-cache/
+.pnpm-store/
 package-lock.json
 dist/
-.DS_Store
-.env
+dist-ssr/
 
-# Rust
+# Local user data and credentials (never commit or package)
+data/
+telegram.session*
+session_config.json
+.env
+.env.*
+!.env.example
+*.local
+
+# Rust / generated files
 /app/src-tauri/target/
 /app/src-tauri/gen/
 **/*.rs.bk
 
-# Editors
+# Editors and OS
 .vscode/
 .idea/
+.DS_Store
+Thumbs.db
 
-# Misc
+# Local output
 CompiledApps/
 *.log
 Error.html

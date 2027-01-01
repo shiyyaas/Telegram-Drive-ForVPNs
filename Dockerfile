@@ -1,30 +1,25 @@
-# Stage 1: Frontend Builder
-FROM node:20-alpine AS frontend-builder
+FROM node:22-bookworm-slim AS frontend-builder
 WORKDIR /app
-COPY app/package*.json ./
-RUN npm ci
-COPY app/ ./
-RUN npm run build
+RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
+COPY app/package.json app/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY app/index.html app/postcss.config.js app/tsconfig.json app/tsconfig.node.json app/vite.config.ts ./
+COPY app/public ./public
+COPY app/src ./src
+RUN pnpm build
 
-# Stage 2: Backend Builder
-FROM rust:1.75-slim AS backend-builder
+FROM rust:bookworm AS backend-builder
 WORKDIR /usr/src/app
-RUN apt-get update && apt-get install -y pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY app/src-tauri ./src-tauri
-WORKDIR /usr/src/app/src-tauri
-RUN cargo build --release
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY app/src-tauri/Cargo.toml app/src-tauri/Cargo.lock ./
+COPY app/src-tauri/src ./src
+RUN cargo build --locked --release
 
-# Stage 3: Runtime Bundle
 FROM debian:bookworm-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=backend-builder /usr/src/app/src-tauri/target/release/app /app/server
+RUN apt-get update && apt-get install -y --no-install-recommends libssl3 ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=backend-builder /usr/src/app/target/release/app /app/server
 COPY --from=frontend-builder /app/dist /app/dist
-
-ENV PORT=8550
-ENV STATIC_DIR=/app/dist
-ENV DATA_DIR=/app/data
-
+ENV PORT=8550 STATIC_DIR=/app/dist DATA_DIR=/app/data
 EXPOSE 8550
-
 CMD ["/app/server"]

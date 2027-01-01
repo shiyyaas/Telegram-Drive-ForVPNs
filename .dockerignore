@@ -1,0 +1,25 @@
+# Allow only the source files required by the Dockerfile.
+# Keep local data, credentials, caches, Git history and other files out of the build context.
+**
+!app/
+!app/package.json
+!app/pnpm-lock.yaml
+!app/index.html
+!app/postcss.config.js
+!app/tsconfig.json
+!app/tsconfig.node.json
+!app/vite.config.ts
+!app/public/
+!app/public/**
+!app/src/
+!app/src/**
+!app/src-tauri/
+!app/src-tauri/Cargo.toml
+!app/src-tauri/Cargo.lock
+!app/src-tauri/src/
+!app/src-tauri/src/**
+**/data/
+**/.env
+**/.env.*
+**/telegram.session*
+**/session_config.json

@@ -117,7 +117,7 @@ This version includes specific backend enhancements to handle the high latency, 
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/caamer20/Telegram-Drive-ForVPNs.git
+   git clone https://github.com/shiyyaas/Telegram-Drive-ForVPNs.git
    cd Telegram-Drive-ForVPNs
    ```
 
@@ -148,10 +148,10 @@ This version includes specific backend enhancements to handle the high latency, 
    * **Option B: Run with Docker**
      ```bash
      docker build -t telegram-drive .
-     docker run -p 8550:8550 -v telegram_data:/app/data telegram-drive
+     docker run -p 127.0.0.1:8550:8550 -v telegram_data:/app/data telegram-drive
      ```
 
-     Open `http://localhost:8550` in your browser.
+     Open `http://localhost:8550` in your browser. Docker media streaming is not yet validated: the streaming server binds to loopback inside the container. For the full application, prefer the local development setup until packaging and streaming are tested.
 
 4. **Production Build**
 
@@ -176,9 +176,18 @@ The backend server reads configuration from environment variables:
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | HTTP port for the Axum REST API and web server | `8550` |
-| `STATIC_DIR` | Path to static frontend build directory (`app/dist`) | None (API-only mode if omitted) |
-| `DATA_DIR` | Base directory for storing `telegram.session`, `session_config.json`, and thumbnail cache | System App Data directory or `/app/data` |
+| `STATIC_DIR` | Path to static frontend build directory (`app/dist`) | `../app/dist` (relative to the server working directory; set explicitly for production) |
+| `DATA_DIR` | Base directory for storing `telegram.session`, `session_config.json`, and thumbnail cache | Relative `data/` directory or `/app/data` in Docker |
 | `RUST_LOG` | Logging filter level (e.g. `info`, `debug`, `app=debug`) | `info` |
+
+## Local Data and Build Safety
+
+The repository contains source code and application assets only. Telegram stores uploaded files; the Rust backend uses the directory selected by `DATA_DIR` (default: relative `data/`) for the Telegram session, session configuration, thumbnails and previews.
+
+- Keep `DATA_DIR` outside the repository when possible. Never commit Telegram session files, API credentials, personal photos, or local caches.
+- GitHub Actions validates the frontend and Rust backend from the committed sources. It does not require Telegram credentials or create a public release.
+- The original Tauri publishing workflows have been retired because the current backend is a headless Rust server. Desktop packaging will be addressed separately.
+- The headless REST server currently binds to all interfaces and has permissive cross-origin settings. Do not expose it to the public internet or untrusted networks. Local access hardening is required before distributing a desktop installer.
 
 ## Open Source & License
 
