@@ -1,0 +1,82 @@
+name: Publish verified Windows release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release/windows.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Validate approved build and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' release/windows.json)
+          sha=$(jq -er '.source_commit' release/windows.json)
+          run=$(jq -er '.workflow_run_id' release/windows.json)
+          artifact=$(jq -er '.artifact_id' release/windows.json)
+          name=$(jq -er '.artifact_name' release/windows.json)
+          digest=$(jq -er '.artifact_digest' release/windows.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ && "$artifact" =~ ^[0-9]+$ ]]
+          git merge-base --is-ancestor "$sha" HEAD
+          [[ "$(git show "$sha:app/package.json" | jq -er '.version')" == "$version" ]]
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GH_REPO" '.conclusion == "success" and .status == "completed" and .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .path == ".github/workflows/windows-package.yml"'
+          gh api "repos/$GH_REPO/actions/artifacts/$artifact" | jq -e --argjson run "$run" --arg sha "$sha" --arg name "$name" --arg digest "$digest" '.expired == false and .name == $name and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha'
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "SOURCE_COMMIT=$sha" >> "$GITHUB_ENV"
+          echo "BUILD_RUN=$run" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=$name" >> "$GITHUB_ENV"
+      - name: Download and verify release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          gh run download "$BUILD_RUN" --name "$ARTIFACT_NAME" --dir release-assets
+          cd release-assets
+          [[ "$(find . -maxdepth 1 -type f | wc -l)" == "3" ]]
+          setup="TelegramDrive-$VERSION-windows-x64-setup.exe"
+          portable="TelegramDrive-$VERSION-windows-x64-portable.zip"
+          [[ -s "$setup" && -s "$portable" && -s SHA256SUMS.txt ]]
+          tr -d '\r' < SHA256SUMS.txt > /tmp/windows-sha256sums.txt
+          awk '{print $2}' /tmp/windows-sha256sums.txt | sort > /tmp/actual-checksum-names
+          printf '%s\n' "$setup" "$portable" | sort > /tmp/expected-checksum-names
+          diff -u /tmp/expected-checksum-names /tmp/actual-checksum-names
+          sha256sum --check --strict /tmp/windows-sha256sums.txt
+      - name: Publish normal GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          existing=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          if [[ -n "$existing" ]]; then
+            echo "Tag $tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$tag" \
+            --target "$SOURCE_COMMIT" \
+            --title "Telegram Drive v$VERSION (Windows)" \
+            --notes-file release/windows-notes.md \
+            --latest \
+            "release-assets/TelegramDrive-$VERSION-windows-x64-setup.exe" \
+            "release-assets/TelegramDrive-$VERSION-windows-x64-portable.zip" \
+            release-assets/SHA256SUMS.txt
