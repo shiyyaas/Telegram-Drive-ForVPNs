@@ -31,10 +31,14 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [error, setError] = useState<Error | null>(null);
 
-    // Track the current load session so we can cancel stale ones on folder switch
+    // Track the current load session & AbortController so we cancel stale requests on folder switch
     const sessionRef = useRef(0);
+    const abortRef = useRef<AbortController | null>(null);
 
     const loadFiles = useCallback(async () => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
         const session = ++sessionRef.current;
         setFiles([]);
         setError(null);
@@ -43,10 +47,10 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
 
         try {
             // Page 1: Fast initial load (50 files)
-            const firstPage = await api.getFiles(folderId, 0, FIRST_PAGE_SIZE);
+            const firstPage = await api.getFiles(folderId, 0, FIRST_PAGE_SIZE, controller.signal);
 
             // Check if folder changed while we were fetching
-            if (session !== sessionRef.current) return;
+            if (session !== sessionRef.current || controller.signal.aborted) return;
 
             const firstFiles = firstPage.files.map(transformFile);
             setFiles(firstFiles);
@@ -59,11 +63,11 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
                 let hasMore = true;
 
                 while (hasMore) {
-                    if (session !== sessionRef.current) return; // Cancelled
+                    if (session !== sessionRef.current || controller.signal.aborted) return; // Cancelled
 
-                    const page = await api.getFiles(folderId, offset, NEXT_PAGE_SIZE);
+                    const page = await api.getFiles(folderId, offset, NEXT_PAGE_SIZE, controller.signal);
 
-                    if (session !== sessionRef.current) return; // Cancelled
+                    if (session !== sessionRef.current || controller.signal.aborted) return; // Cancelled
 
                     if (page.files.length > 0) {
                         const newFiles = page.files.map(transformFile);
@@ -79,6 +83,9 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
                 }
             }
         } catch (err) {
+            if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+                return;
+            }
             if (session === sessionRef.current) {
                 setError(err instanceof Error ? err : new Error(String(err)));
                 setIsLoading(false);
@@ -92,8 +99,11 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
         if (!enabled) return;
         loadFiles();
 
-        // Cleanup: bump session to cancel any in-flight loads
-        return () => { sessionRef.current++; };
+        // Cleanup: abort in-flight request & bump session
+        return () => {
+            abortRef.current?.abort();
+            sessionRef.current++;
+        };
     }, [folderId, enabled, loadFiles]);
 
     /** Force refresh (e.g. after upload/delete) */

@@ -3,7 +3,7 @@ import { api } from '../services/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useConfirm } from '../context/ConfirmContext';
-import { TelegramFile, getFileKey, resolveFileFolderId } from '../types';
+import { TelegramFile, TelegramFolder, getFileKey, resolveFileFolderId, isVerifiedDriveSource } from '../types';
 import { formatBytes } from '../utils';
 
 export function useFileOperations(
@@ -12,6 +12,7 @@ export function useFileOperations(
     setSelectedKeys: (keys: string[]) => void,
     displayedFiles: TelegramFile[],
     onRefresh?: () => void,
+    folders: TelegramFolder[] = [],
 ) {
     const queryClient = useQueryClient();
     const { confirm } = useConfirm();
@@ -22,6 +23,10 @@ export function useFileOperations(
     }, [selectedKeys, displayedFiles]);
 
     const handleDelete = useCallback(async (file: TelegramFile) => {
+        if (!isVerifiedDriveSource(file, folders, activeFolderId)) {
+            toast.error("Cannot delete files from an unverified external Telegram source.");
+            return;
+        }
         const targetFolderId = resolveFileFolderId(file, activeFolderId);
         if (!await confirm({
             title: "Delete File",
@@ -38,11 +43,15 @@ export function useFileOperations(
         } catch (e) {
             toast.error(`Delete failed: ${e}`);
         }
-    }, [activeFolderId, confirm, onRefresh, queryClient]);
+    }, [activeFolderId, confirm, onRefresh, queryClient, folders]);
 
     const handleBulkDelete = useCallback(async () => {
         const targetFiles = getSelectedFiles();
         if (targetFiles.length === 0) return;
+        if (targetFiles.some((f) => !isVerifiedDriveSource(f, folders, activeFolderId))) {
+            toast.error("Selection includes external Telegram sources. Delete is disabled for safety.");
+            return;
+        }
 
         if (!await confirm({
             title: `Delete ${targetFiles.length} ${targetFiles.length === 1 ? 'File' : 'Files'}`,
@@ -67,7 +76,7 @@ export function useFileOperations(
         else queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
         if (success > 0) toast.success(`Deleted ${success} file(s).`);
         if (fail > 0) toast.error(`Failed to delete ${fail} file(s).`);
-    }, [getSelectedFiles, confirm, activeFolderId, setSelectedKeys, onRefresh, queryClient]);
+    }, [getSelectedFiles, confirm, activeFolderId, setSelectedKeys, onRefresh, queryClient, folders]);
 
     const handleDownload = useCallback(async (file: TelegramFile) => {
         const targetFolderId = resolveFileFolderId(file, activeFolderId);
@@ -111,6 +120,10 @@ export function useFileOperations(
     const handleBulkMove = useCallback(async (targetFolderId: number | null, onSuccess?: () => void) => {
         const targetFiles = getSelectedFiles();
         if (targetFiles.length === 0) return;
+        if (targetFiles.some((f) => !isVerifiedDriveSource(f, folders, activeFolderId))) {
+            toast.error("Selection includes external Telegram sources. Move is disabled for safety.");
+            return;
+        }
 
         // Group files by their actual source folder so global search selections move safely
         const grouped = new Map<number | null, number[]>();
@@ -142,7 +155,7 @@ export function useFileOperations(
         } catch {
             toast.error('Failed to move files');
         }
-    }, [getSelectedFiles, activeFolderId, onRefresh, queryClient, setSelectedKeys]);
+    }, [getSelectedFiles, activeFolderId, onRefresh, queryClient, setSelectedKeys, folders]);
 
     const handleDownloadFolder = useCallback(async () => {
         if (displayedFiles.length === 0) {
@@ -167,18 +180,14 @@ export function useFileOperations(
         }
     }, [displayedFiles, activeFolderId]);
 
-    const handleGlobalSearch = useCallback(async (query: string): Promise<TelegramFile[]> => {
-        try {
-            const results = await api.searchGlobal(query);
-            return results.map(f => ({
-                ...f,
-                folder_id: f.folder_id ?? null,
-                sizeStr: formatBytes(f.size),
-                type: f.icon_type === 'folder' ? 'folder' : 'file',
-            }));
-        } catch {
-            return [];
-        }
+    const handleGlobalSearch = useCallback(async (query: string, signal?: AbortSignal): Promise<TelegramFile[]> => {
+        const results = await api.searchGlobal(query, signal);
+        return results.map(f => ({
+            ...f,
+            folder_id: f.folder_id ?? null,
+            sizeStr: formatBytes(f.size),
+            type: f.icon_type === 'folder' ? 'folder' : 'file',
+        }));
     }, []);
 
     return {

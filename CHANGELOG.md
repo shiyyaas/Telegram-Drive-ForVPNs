@@ -20,7 +20,7 @@
 
 - **Composite File Identity & Source Targeting** - Keyed files and selection by `folder_id + id` instead of message ID alone so duplicate message IDs from different Telegram chats remain distinct, and grouped move/delete/download/preview operations by each file's true source folder.
 - **Stale Global Search Protection** - Added sequence tracking to cancel out-of-order global search responses and clearly labeled the 50-result cross-chat search scope.
-- **Thumbnail Caching & Concurrency** - Added an LRU in-memory thumbnail cache (500 entries) with request deduplication, `AbortSignal` cancellation, and a concurrency limit of 4 fetches to reduce VPN traffic.
+- **Thumbnail Caching & Concurrency** - Added an LRU in-memory thumbnail cache (128 entries, cleared on logout) with request deduplication, `AbortSignal` cancellation, and a concurrency limit of 4 fetches to reduce VPN traffic.
 - **Responsive Panel Mounting** - Mounted only one sidebar and one inspector instance across desktop and compact breakpoints to eliminate duplicate DOM nodes and thumbnail requests.
 
 ---

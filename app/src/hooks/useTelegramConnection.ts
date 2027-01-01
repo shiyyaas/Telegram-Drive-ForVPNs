@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useConfirm } from '../context/ConfirmContext';
 import { TelegramFolder } from '../types';
 import { useNetworkStatus } from './useNetworkStatus';
+import { thumbnailCache } from '../services/thumbnailCache';
 
 export function useTelegramConnection(onLogoutParent: () => void) {
     const queryClient = useQueryClient();
@@ -99,6 +100,7 @@ export function useTelegramConnection(onLogoutParent: () => void) {
 
     const forceLogout = async () => {
         setIsConnected(false);
+        thumbnailCache.clear();
         try {
             await api.cleanCache().catch(() => { });
             if (store) {
@@ -120,6 +122,7 @@ export function useTelegramConnection(onLogoutParent: () => void) {
         try {
             await api.logout();
             await api.cleanCache();
+            thumbnailCache.clear();
             if (store) {
                 await store.delete('api_id');
                 await store.delete('api_hash');

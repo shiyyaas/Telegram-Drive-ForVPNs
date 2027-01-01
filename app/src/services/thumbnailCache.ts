@@ -1,6 +1,6 @@
 import { api } from '../services/api';
 
-const MAX_CACHE_ENTRIES = 500;
+const MAX_CACHE_ENTRIES = 128;
 const MAX_CONCURRENT_FETCHES = 4;
 
 interface ImageDimensions {

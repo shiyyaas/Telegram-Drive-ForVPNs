@@ -120,8 +120,11 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
     const [searchTerm, setSearchTerm] = useState('');
     const [searchResults, setSearchResults] = useState<TelegramFile[]>([]);
+    const [searchError, setSearchError] = useState<Error | null>(null);
+    const [searchRetryTick, setSearchRetryTick] = useState(0);
     const [isSearching, setIsSearching] = useState(false);
     const searchSeqRef = useRef(0);
+    const searchAbortRef = useRef<AbortController | null>(null);
 
     const [orderedFiles, setOrderedFiles] = useState<TelegramFile[]>([]);
     const columnsRef = useRef(4);
@@ -175,9 +178,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const { files: allFiles, isLoading, isLoadingMore, error: filesError, refetch } = useProgressiveFiles(
         activeFolderId, !!store
     );
-    const error = filesError ?? null;
-
     const isGlobalSearch = searchTerm.trim().length > 2;
+    const error = isGlobalSearch ? searchError : (filesError ?? null);
 
     const displayedFiles = useMemo<TelegramFile[]>(() => {
         if (isGlobalSearch) return searchResults;
@@ -196,7 +198,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const {
         handleDelete, handleBulkDelete, handleDownload, handleBulkDownload,
         handleBulkMove, handleDownloadFolder, handleGlobalSearch,
-    } = useFileOperations(activeFolderId, selectedKeys, setSelectedKeys, displayedFiles, refetch);
+    } = useFileOperations(activeFolderId, selectedKeys, setSelectedKeys, displayedFiles, refetch, folders);
 
     const { uploadQueue, setUploadQueue, handleManualUpload, isDragging } = useFileUpload(activeFolderId, store, refetch);
     const { downloadQueue, clearFinished: clearDownloads, cancelAll: cancelAllDownloads } = useFileDownload(store);
@@ -218,35 +220,55 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         setShowMoveModal(false);
         setSearchTerm('');
         setSearchResults([]);
+        setSearchError(null);
+        searchAbortRef.current?.abort();
         searchSeqRef.current++;
         setIsSearching(false);
         setMobileSidebarOpen(false);
     }, [activeFolderId]);
 
-    // Debounced global search with stale-response protection
+    // Debounced global search with AbortController & stale-response protection
     useEffect(() => {
         const trimmed = searchTerm.trim();
         if (trimmed.length <= 2) {
+            searchAbortRef.current?.abort();
             searchSeqRef.current++;
             setSearchResults([]);
+            setSearchError(null);
             setIsSearching(false);
             return;
         }
 
+        searchAbortRef.current?.abort();
+        const controller = new AbortController();
+        searchAbortRef.current = controller;
         const seq = ++searchSeqRef.current;
         setIsSearching(true);
+        setSearchError(null);
         const timer = setTimeout(async () => {
-            const results = await handleGlobalSearch(trimmed);
-            if (seq === searchSeqRef.current) {
-                setSearchResults(results);
-                setIsSearching(false);
+            try {
+                const results = await handleGlobalSearch(trimmed, controller.signal);
+                if (seq === searchSeqRef.current && !controller.signal.aborted) {
+                    setSearchResults(results);
+                    setIsSearching(false);
+                }
+            } catch (err) {
+                if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+                    return;
+                }
+                if (seq === searchSeqRef.current) {
+                    setSearchResults([]);
+                    setSearchError(err instanceof Error ? err : new Error(String(err)));
+                    setIsSearching(false);
+                }
             }
         }, 420);
 
         return () => {
             clearTimeout(timer);
+            controller.abort();
         };
-    }, [searchTerm, handleGlobalSearch]);
+    }, [searchTerm, searchRetryTick, handleGlobalSearch]);
 
     const handleSortChange = useCallback((field: SortField, direction: SortDirection) => {
         setSortField(field);
@@ -543,7 +565,10 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     isGlobalSearch={isGlobalSearch}
                     searchTerm={searchTerm}
                     onClearSearch={() => setSearchTerm('')}
-                    onRetry={refetch}
+                    onRetry={() => {
+                        if (isGlobalSearch) setSearchRetryTick((t) => t + 1);
+                        else refetch();
+                    }}
                     onFileClick={handleFileClick}
                     onDelete={handleDelete}
                     onDownload={handleDownload}

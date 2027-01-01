@@ -74,3 +74,18 @@ export function resolveFileFolderId(
 ): number | null {
     return file.folder_id !== undefined ? file.folder_id : fallbackFolderId;
 }
+
+/**
+ * Returns true if the file belongs to Saved Messages (null) or a known app-managed Telegram folder.
+ * Global Telegram document search can return messages from external chats/users whose folder_id
+ * does not match any app-managed folder; mutating those results is unsafe.
+ */
+export function isVerifiedDriveSource(
+    file: { folder_id?: number | null },
+    folders: TelegramFolder[],
+    fallbackFolderId: number | null
+): boolean {
+    const resolved = resolveFileFolderId(file, fallbackFolderId);
+    if (resolved === null) return true;
+    return folders.some((f) => f.id === resolved);
+}

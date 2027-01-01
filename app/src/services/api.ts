@@ -126,7 +126,7 @@ export const api = {
     }),
 
   // Files
-  getFiles: (folderId: number | null, offset: number = 0, limit: number = 50) => {
+  getFiles: (folderId: number | null, offset: number = 0, limit: number = 50, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (folderId !== null && folderId !== undefined) {
       params.append('folder_id', folderId.toString());
@@ -135,6 +135,7 @@ export const api = {
     params.append('limit', limit.toString());
     return fetchApi<FilePage>(`/files?${params.toString()}`, {
       method: 'GET',
+      signal,
     });
   },
 
@@ -166,11 +167,12 @@ export const api = {
       }),
     }),
 
-  searchGlobal: (query: string) => {
+  searchGlobal: (query: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     params.append('query', query);
     return fetchApi<FileMetadata[]>(`/files/search?${params.toString()}`, {
       method: 'GET',
+      signal,
     });
   },
 

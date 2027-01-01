@@ -2,7 +2,7 @@ import { useState, useEffect, memo } from 'react';
 import {
     X, Eye, Play, Download, FolderInput, Trash2, HardDrive, Folder, Layers, Info
 } from 'lucide-react';
-import { TelegramFile, TelegramFolder, resolveFileFolderId } from '../../types';
+import { TelegramFile, TelegramFolder, resolveFileFolderId, isVerifiedDriveSource } from '../../types';
 import { COMMON_EXTENSION_SETS } from '../../utils/fileExtensions';
 import { thumbnailCache } from '../../services/thumbnailCache';
 import { FileTypeIcon } from '../FileTypeIcon';
@@ -81,6 +81,8 @@ export const InspectorPanel = memo(function InspectorPanel({
 }: InspectorPanelProps) {
     const singleFile = selectedFiles.length === 1 ? selectedFiles[0] : null;
     const singleFolderId = singleFile ? resolveFileFolderId(singleFile, activeFolderId) : null;
+    const singleVerified = singleFile ? isVerifiedDriveSource(singleFile, folders, activeFolderId) : true;
+    const allSelectedVerified = selectedFiles.every((f) => isVerifiedDriveSource(f, folders, activeFolderId));
     const [thumb, setThumb] = useState<string | null>(null);
 
     useEffect(() => {
@@ -203,6 +205,11 @@ export const InspectorPanel = memo(function InspectorPanel({
                         </div>
 
                         {/* Actions */}
+                        {!singleVerified && (
+                            <div className="p-2 rounded-md bg-telegram-warning/10 border border-telegram-warning/25 text-[11px] text-telegram-warning">
+                                External Telegram source. Move and delete are disabled for safety.
+                            </div>
+                        )}
                         <div className="grid grid-cols-2 gap-2">
                             <button
                                 type="button"
@@ -223,7 +230,8 @@ export const InspectorPanel = memo(function InspectorPanel({
                             <button
                                 type="button"
                                 onClick={onMoveSelected}
-                                className="h-8 px-2.5 rounded-md text-xs font-medium bg-telegram-elevated hover:bg-telegram-hover border border-telegram-border text-telegram-text flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                                disabled={!singleVerified}
+                                className="h-8 px-2.5 rounded-md text-xs font-medium bg-telegram-elevated hover:bg-telegram-hover border border-telegram-border text-telegram-text flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
                             >
                                 <FolderInput className="w-3.5 h-3.5" />
                                 Move to…
@@ -231,7 +239,8 @@ export const InspectorPanel = memo(function InspectorPanel({
                             <button
                                 type="button"
                                 onClick={() => onDelete(singleFile)}
-                                className="h-8 px-2.5 rounded-md text-xs font-medium bg-telegram-danger/10 hover:bg-telegram-danger/20 border border-telegram-danger/20 text-telegram-danger flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-danger"
+                                disabled={!singleVerified}
+                                className="h-8 px-2.5 rounded-md text-xs font-medium bg-telegram-danger/10 hover:bg-telegram-danger/20 border border-telegram-danger/20 text-telegram-danger flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-danger"
                             >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 Delete
@@ -288,10 +297,16 @@ export const InspectorPanel = memo(function InspectorPanel({
                         </div>
 
                         <div className="space-y-1.5">
+                            {!allSelectedVerified && (
+                                <div className="p-2 rounded-md bg-telegram-warning/10 border border-telegram-warning/25 text-[11px] text-telegram-warning">
+                                    Selection includes external Telegram sources. Bulk move and delete are disabled.
+                                </div>
+                            )}
                             <button
                                 type="button"
                                 onClick={onMoveSelected}
-                                className="w-full h-8 px-3 rounded-md text-xs font-medium bg-telegram-elevated hover:bg-telegram-hover border border-telegram-border text-telegram-text flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                                disabled={!allSelectedVerified}
+                                className="w-full h-8 px-3 rounded-md text-xs font-medium bg-telegram-elevated hover:bg-telegram-hover border border-telegram-border text-telegram-text flex items-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
                             >
                                 <FolderInput className="w-3.5 h-3.5 text-telegram-primary" />
                                 Move {selectedFiles.length} items to…
@@ -307,7 +322,8 @@ export const InspectorPanel = memo(function InspectorPanel({
                             <button
                                 type="button"
                                 onClick={onBulkDelete}
-                                className="w-full h-8 px-3 rounded-md text-xs font-medium bg-telegram-danger/10 hover:bg-telegram-danger/20 border border-telegram-danger/20 text-telegram-danger flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-danger"
+                                disabled={!allSelectedVerified}
+                                className="w-full h-8 px-3 rounded-md text-xs font-medium bg-telegram-danger/10 hover:bg-telegram-danger/20 border border-telegram-danger/20 text-telegram-danger flex items-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-danger"
                             >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 Delete selected
