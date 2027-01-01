@@ -1,5 +1,6 @@
 # Node
 node_modules/
+/app/.npm-cache/
 package-lock.json
 dist/
 .DS_Store
