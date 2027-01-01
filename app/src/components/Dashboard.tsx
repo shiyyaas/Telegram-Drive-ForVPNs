@@ -4,18 +4,22 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { toast } from 'sonner';
 
-import { TelegramFile } from '../types';
+import {
+    TelegramFile, GalleryLayout, SortField, SortDirection,
+    getFileKey, resolveFileFolderId
+} from '../types';
 import { COMMON_EXTENSION_SETS } from '../utils/fileExtensions';
 
 // Components
 import { Sidebar } from './dashboard/Sidebar';
 import { TopBar } from './dashboard/TopBar';
 import { FileExplorer } from './dashboard/FileExplorer';
-import { UploadQueue } from './dashboard/UploadQueue';
-import { DownloadQueue } from './dashboard/DownloadQueue';
+import { InspectorPanel } from './dashboard/InspectorPanel';
+import { TransferTray } from './dashboard/TransferTray';
 import { MoveToFolderModal } from './dashboard/MoveToFolderModal';
 import { PreviewModal } from './dashboard/PreviewModal';
 import { MediaPlayer } from './dashboard/MediaPlayer';
+import { SettingsModal } from './dashboard/SettingsModal';
 import { DragDropOverlay } from './dashboard/DragDropOverlay';
 import { ExternalDropBlocker } from './dashboard/ExternalDropBlocker';
 
@@ -27,273 +31,604 @@ import { useFileDownload } from '../hooks/useFileDownload';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useProgressiveFiles } from '../hooks/useProgressiveFiles';
 
+const PREF_KEY = 'tdrive_workspace_prefs_v1';
+
+interface WorkspacePrefs {
+    viewMode: GalleryLayout;
+    thumbSize: number;
+    sidebarWidth: number;
+    sidebarCollapsed: boolean;
+    inspectorWidth: number;
+    inspectorOpen: boolean;
+    sortField: SortField;
+    sortDirection: SortDirection;
+}
+
+const DEFAULT_PREFS: WorkspacePrefs = {
+    viewMode: 'grid',
+    thumbSize: 210,
+    sidebarWidth: 224,
+    sidebarCollapsed: false,
+    inspectorWidth: 280,
+    inspectorOpen: true,
+    sortField: 'name',
+    sortDirection: 'asc',
+};
+
+function loadPrefs(): WorkspacePrefs {
+    try {
+        const raw = localStorage.getItem(PREF_KEY);
+        if (!raw) return DEFAULT_PREFS;
+        const parsed = JSON.parse(raw) as Partial<WorkspacePrefs>;
+        return {
+            viewMode: (['grid', 'list', 'justified', 'waterfall'] as GalleryLayout[]).includes(parsed.viewMode as GalleryLayout)
+                ? (parsed.viewMode as GalleryLayout)
+                : DEFAULT_PREFS.viewMode,
+            thumbSize: typeof parsed.thumbSize === 'number' ? Math.min(320, Math.max(140, parsed.thumbSize)) : DEFAULT_PREFS.thumbSize,
+            sidebarWidth: typeof parsed.sidebarWidth === 'number' ? Math.min(300, Math.max(180, parsed.sidebarWidth)) : DEFAULT_PREFS.sidebarWidth,
+            sidebarCollapsed: typeof parsed.sidebarCollapsed === 'boolean' ? parsed.sidebarCollapsed : DEFAULT_PREFS.sidebarCollapsed,
+            inspectorWidth: typeof parsed.inspectorWidth === 'number' ? Math.min(320, Math.max(240, parsed.inspectorWidth)) : DEFAULT_PREFS.inspectorWidth,
+            inspectorOpen: typeof parsed.inspectorOpen === 'boolean' ? parsed.inspectorOpen : DEFAULT_PREFS.inspectorOpen,
+            sortField: (['name', 'size', 'date'] as SortField[]).includes(parsed.sortField as SortField)
+                ? (parsed.sortField as SortField)
+                : DEFAULT_PREFS.sortField,
+            sortDirection: parsed.sortDirection === 'desc' ? 'desc' : 'asc',
+        };
+    } catch {
+        return DEFAULT_PREFS;
+    }
+}
+
+function useIsWide(minWidth: number): boolean {
+    const [matches, setMatches] = useState(() =>
+        typeof window !== 'undefined' ? window.innerWidth >= minWidth : true
+    );
+    useEffect(() => {
+        const mq = window.matchMedia(`(min-width: ${minWidth}px)`);
+        const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
+        setMatches(mq.matches);
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, [minWidth]);
+    return matches;
+}
+
 export function Dashboard({ onLogout }: { onLogout: () => void }) {
+    const isMdUp = useIsWide(768);
+    const isLgUp = useIsWide(1024);
     const {
         store, folders, activeFolderId, setActiveFolderId, isSyncing, isConnected,
         handleLogout, handleSyncFolders, handleCreateFolder, handleFolderDelete
     } = useTelegramConnection(onLogout);
 
+    const initialPrefs = useMemo(() => loadPrefs(), []);
+    const [viewMode, setViewMode] = useState<GalleryLayout>(initialPrefs.viewMode);
+    const [thumbSize, setThumbSize] = useState<number>(initialPrefs.thumbSize);
+    const [sidebarWidth, setSidebarWidth] = useState<number>(initialPrefs.sidebarWidth);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialPrefs.sidebarCollapsed);
+    const [inspectorWidth, setInspectorWidth] = useState<number>(initialPrefs.inspectorWidth);
+    const [inspectorOpen, setInspectorOpen] = useState<boolean>(initialPrefs.inspectorOpen);
+    const [sortField, setSortField] = useState<SortField>(initialPrefs.sortField);
+    const [sortDirection, setSortDirection] = useState<SortDirection>(initialPrefs.sortDirection);
+
+    const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+    const [showSettings, setShowSettings] = useState(false);
     const [previewFile, setPreviewFile] = useState<TelegramFile | null>(null);
-    const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+    const [playingFile, setPlayingFile] = useState<TelegramFile | null>(null);
+    const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
     const [showMoveModal, setShowMoveModal] = useState(false);
-    const [searchTerm, setSearchTerm] = useState("");
+
+    const [searchTerm, setSearchTerm] = useState('');
     const [searchResults, setSearchResults] = useState<TelegramFile[]>([]);
     const [isSearching, setIsSearching] = useState(false);
-    const [internalDragFileId, _setInternalDragFileId] = useState<number | null>(null);
-    const internalDragRef = useRef<number | null>(null);
+    const searchSeqRef = useRef(0);
 
-    const setInternalDragFileId = (id: number | null) => {
-        internalDragRef.current = id;
-        _setInternalDragFileId(id);
-    };
-    const [playingFile, setPlayingFile] = useState<TelegramFile | null>(null);
+    const [orderedFiles, setOrderedFiles] = useState<TelegramFile[]>([]);
+    const columnsRef = useRef(4);
 
+    const [internalDragFile, _setInternalDragFile] = useState<TelegramFile | null>(null);
+    const internalDragRef = useRef<TelegramFile | null>(null);
+
+    const setInternalDragFile = useCallback((file: TelegramFile | null) => {
+        internalDragRef.current = file;
+        _setInternalDragFile(file);
+    }, []);
+
+    // Persist workspace preferences locally
     useEffect(() => {
-        if (store) {
-            store.get<'grid' | 'list'>('viewMode').then((saved) => {
-                if (saved) setViewMode(saved);
-            });
+        try {
+            const prefs: WorkspacePrefs = {
+                viewMode, thumbSize, sidebarWidth, sidebarCollapsed,
+                inspectorWidth, inspectorOpen, sortField, sortDirection,
+            };
+            localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+        } catch {
+            // ignore storage errors
         }
-    }, [store]);
+    }, [viewMode, thumbSize, sidebarWidth, sidebarCollapsed, inspectorWidth, inspectorOpen, sortField, sortDirection]);
 
-    useEffect(() => {
-        if (store) {
-            store.set('viewMode', viewMode).then(() => store.save());
-        }
-    }, [store, viewMode]);
+    // Resize handlers for sidebar and inspector
+    const startResize = useCallback((edge: 'sidebar' | 'inspector', e: React.MouseEvent) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = edge === 'sidebar' ? sidebarWidth : inspectorWidth;
 
-    // Progressive file loading: 50 files immediately, then 200 at a time in background
+        const onMove = (moveEvent: MouseEvent) => {
+            const delta = moveEvent.clientX - startX;
+            if (edge === 'sidebar') {
+                setSidebarWidth(Math.min(300, Math.max(180, startW + delta)));
+            } else {
+                setInspectorWidth(Math.min(320, Math.max(240, startW - delta)));
+            }
+        };
+
+        const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+        };
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+    }, [sidebarWidth, inspectorWidth]);
+
+    // Progressive file loading
     const { files: allFiles, isLoading, isLoadingMore, error: filesError, refetch } = useProgressiveFiles(
         activeFolderId, !!store
     );
     const error = filesError ?? null;
 
-    // Performance optimization: Memoize displayedFiles to avoid filtering/allocating a new array on every render
-    // (such as periodic bandwidth polling every 5s, queue updates, or window interaction)
+    const isGlobalSearch = searchTerm.trim().length > 2;
+
     const displayedFiles = useMemo<TelegramFile[]>(() => {
-        if (searchTerm.length > 2) return searchResults;
+        if (isGlobalSearch) return searchResults;
         const trimmed = searchTerm.trim().toLowerCase();
         if (!trimmed) return allFiles;
-        return allFiles.filter((f: TelegramFile) => f.name.toLowerCase().includes(trimmed));
-    }, [searchTerm, searchResults, allFiles]);
+        return allFiles.filter((f) => f.name.toLowerCase().includes(trimmed));
+    }, [isGlobalSearch, searchTerm, searchResults, allFiles]);
 
     const { data: bandwidth } = useQuery({
         queryKey: ['bandwidth'],
         queryFn: () => api.getBandwidth(),
-        refetchInterval: 5000,
-        enabled: !!store
+        refetchInterval: 30000,
+        enabled: !!store,
     });
 
     const {
         handleDelete, handleBulkDelete, handleDownload, handleBulkDownload,
-        handleBulkMove, handleDownloadFolder, handleGlobalSearch
-    } = useFileOperations(activeFolderId, selectedIds, setSelectedIds, displayedFiles, refetch);
+        handleBulkMove, handleDownloadFolder, handleGlobalSearch,
+    } = useFileOperations(activeFolderId, selectedKeys, setSelectedKeys, displayedFiles, refetch);
 
     const { uploadQueue, setUploadQueue, handleManualUpload, isDragging } = useFileUpload(activeFolderId, store, refetch);
     const { downloadQueue, clearFinished: clearDownloads, cancelAll: cancelAllDownloads } = useFileDownload(store);
 
     const handleCancelAllUploads = useCallback(() => {
-        setUploadQueue((q: typeof uploadQueue) => q.map(i =>
-            i.status === 'pending' || i.status === 'uploading' ? { ...i, status: 'error' as const } : i
+        setUploadQueue((q) => q.map((i) =>
+            i.status === 'pending' || i.status === 'uploading' ? { ...i, status: 'error' as const, error: 'Cancelled' } : i
         ));
     }, [setUploadQueue]);
 
+    const selectedFiles = useMemo(() => {
+        const keySet = new Set(selectedKeys);
+        return displayedFiles.filter((f) => keySet.has(getFileKey(f)));
+    }, [selectedKeys, displayedFiles]);
+
+    // Clear selection & search when changing active folder
+    useEffect(() => {
+        setSelectedKeys([]);
+        setShowMoveModal(false);
+        setSearchTerm('');
+        setSearchResults([]);
+        searchSeqRef.current++;
+        setIsSearching(false);
+        setMobileSidebarOpen(false);
+    }, [activeFolderId]);
+
+    // Debounced global search with stale-response protection
+    useEffect(() => {
+        const trimmed = searchTerm.trim();
+        if (trimmed.length <= 2) {
+            searchSeqRef.current++;
+            setSearchResults([]);
+            setIsSearching(false);
+            return;
+        }
+
+        const seq = ++searchSeqRef.current;
+        setIsSearching(true);
+        const timer = setTimeout(async () => {
+            const results = await handleGlobalSearch(trimmed);
+            if (seq === searchSeqRef.current) {
+                setSearchResults(results);
+                setIsSearching(false);
+            }
+        }, 420);
+
+        return () => {
+            clearTimeout(timer);
+        };
+    }, [searchTerm, handleGlobalSearch]);
+
+    const handleSortChange = useCallback((field: SortField, direction: SortDirection) => {
+        setSortField(field);
+        setSortDirection(direction);
+    }, []);
+
+    const handleColumnsChange = useCallback((cols: number) => {
+        columnsRef.current = Math.max(1, cols);
+    }, []);
+
+    const handlePreview = useCallback((file: TelegramFile) => {
+        const ext = (file.file_ext || file.name.toLowerCase().split('.').pop() || '').toLowerCase();
+        const isMedia = COMMON_EXTENSION_SETS.VIDEOS.has(ext) || COMMON_EXTENSION_SETS.AUDIO.has(ext);
+        if (isMedia) {
+            setPreviewFile(null);
+            setPlayingFile(file);
+        } else {
+            setPlayingFile(null);
+            setPreviewFile(file);
+        }
+    }, []);
+
     const handleSelectAll = useCallback(() => {
-        setSelectedIds(displayedFiles.map((f: TelegramFile) => f.id));
-    }, [displayedFiles]);
+        const list = orderedFiles.length > 0 ? orderedFiles : displayedFiles;
+        setSelectedKeys(list.map(getFileKey));
+    }, [orderedFiles, displayedFiles]);
 
     const handleKeyboardDelete = useCallback(() => {
-        if (selectedIds.length > 0) {
-            handleBulkDelete();
-        }
-    }, [selectedIds, handleBulkDelete]);
+        if (selectedKeys.length > 0) handleBulkDelete();
+    }, [selectedKeys.length, handleBulkDelete]);
 
     const handleEscape = useCallback(() => {
-        setSelectedIds([]);
-        setSearchTerm("");
-        setPreviewFile(null);
-    }, []);
+        if (previewFile) {
+            setPreviewFile(null);
+            return;
+        }
+        if (playingFile) {
+            setPlayingFile(null);
+            return;
+        }
+        if (showSettings) {
+            setShowSettings(false);
+            return;
+        }
+        if (showMoveModal) {
+            setShowMoveModal(false);
+            return;
+        }
+        if (selectedKeys.length > 0) {
+            setSelectedKeys([]);
+            return;
+        }
+        if (searchTerm) {
+            setSearchTerm('');
+        }
+    }, [previewFile, playingFile, showSettings, showMoveModal, selectedKeys.length, searchTerm]);
 
     const handleFocusSearch = useCallback(() => {
-        const searchInput = document.querySelector('input[placeholder="Search files..."]') as HTMLInputElement;
-        if (searchInput) {
-            searchInput.focus();
-            searchInput.select();
+        const input = document.querySelector('input[aria-label="Search files"]') as HTMLInputElement | null;
+        if (input) {
+            input.focus();
+            input.select();
         }
     }, []);
 
-    const handleEnter = useCallback(() => {
-        if (selectedIds.length === 1) {
-            const selected = displayedFiles.find((f: TelegramFile) => f.id === selectedIds[0]);
-            if (selected) {
-                if (selected.type === 'folder') {
-                    setActiveFolderId(selected.id);
-                } else {
-                    setPreviewFile(selected);
-                }
+    const handleEnterOrSpace = useCallback(() => {
+        if (selectedFiles.length === 1) {
+            const target = selectedFiles[0];
+            if (target.type === 'folder') {
+                setActiveFolderId(target.id);
+            } else {
+                handlePreview(target);
             }
         }
-    }, [selectedIds, displayedFiles, setActiveFolderId]);
+    }, [selectedFiles, setActiveFolderId, handlePreview]);
 
-    const handleArrowDown = useCallback(() => {
-        if (displayedFiles.length === 0) return;
-        if (selectedIds.length === 0) {
-            setSelectedIds([displayedFiles[0].id]);
+    const moveSelection = useCallback((delta: number) => {
+        const list = orderedFiles.length > 0 ? orderedFiles : displayedFiles;
+        if (list.length === 0) return;
+        if (selectedKeys.length === 0) {
+            setSelectedKeys([getFileKey(list[0])]);
             return;
         }
-        const currentIdx = displayedFiles.findIndex((f: TelegramFile) => f.id === selectedIds[selectedIds.length - 1]);
-        const nextIdx = Math.min(currentIdx + 1, displayedFiles.length - 1);
-        setSelectedIds([displayedFiles[nextIdx].id]);
-    }, [selectedIds, displayedFiles]);
-
-    const handleArrowUp = useCallback(() => {
-        if (displayedFiles.length === 0) return;
-        if (selectedIds.length === 0) {
-            setSelectedIds([displayedFiles[0].id]);
-            return;
-        }
-        const currentIdx = displayedFiles.findIndex((f: TelegramFile) => f.id === selectedIds[0]);
-        const prevIdx = Math.max(currentIdx - 1, 0);
-        setSelectedIds([displayedFiles[prevIdx].id]);
-    }, [selectedIds, displayedFiles]);
+        const currentKey = selectedKeys[selectedKeys.length - 1];
+        const idx = list.findIndex((f) => getFileKey(f) === currentKey);
+        const nextIdx = idx === -1 ? 0 : Math.min(list.length - 1, Math.max(0, idx + delta));
+        setSelectedKeys([getFileKey(list[nextIdx])]);
+    }, [orderedFiles, displayedFiles, selectedKeys]);
 
     useKeyboardShortcuts({
         onSelectAll: handleSelectAll,
         onDelete: handleKeyboardDelete,
         onEscape: handleEscape,
         onSearch: handleFocusSearch,
-        onEnter: handleEnter,
-        onArrowDown: handleArrowDown,
-        onArrowUp: handleArrowUp,
-        enabled: !previewFile && !showMoveModal // Disable when modals are open
+        onEnter: handleEnterOrSpace,
+        onSpace: handleEnterOrSpace,
+        onArrowUp: () => moveSelection(viewMode === 'list' ? -1 : -columnsRef.current),
+        onArrowDown: () => moveSelection(viewMode === 'list' ? 1 : columnsRef.current),
+        onArrowLeft: () => moveSelection(-1),
+        onArrowRight: () => moveSelection(1),
+        enabled: !previewFile && !playingFile && !showMoveModal && !showSettings,
     });
 
-    useEffect(() => {
-        setSelectedIds([]);
-        setShowMoveModal(false);
-        setSearchTerm("");
-        setSearchResults([]);
-    }, [activeFolderId]);
-
-    useEffect(() => {
-        if (searchTerm.length <= 2) {
-            setSearchResults([]);
-            return;
-        }
-
-        const timer = setTimeout(async () => {
-            setIsSearching(true);
-            const results = await handleGlobalSearch(searchTerm);
-            setSearchResults(results);
-            setIsSearching(false);
-        }, 500);
-
-        return () => clearTimeout(timer);
-    }, [searchTerm]);
-
-    // Performance optimization: Stable callbacks to prevent busting React.memo on FileCard / FileListItem
-    const handleFileClick = useCallback((e: React.MouseEvent, id: number) => {
+    const handleFileClick = useCallback((e: React.MouseEvent, file: TelegramFile) => {
         e.stopPropagation();
+        const key = getFileKey(file);
         if (e.metaKey || e.ctrlKey) {
-            setSelectedIds(ids => ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id]);
+            setSelectedKeys((keys) => keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
         } else {
-            setSelectedIds([id]);
+            setSelectedKeys([key]);
         }
     }, []);
 
-    const handleToggleSelection = useCallback((id: number) => {
-        setSelectedIds(ids => ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id]);
+    const handleToggleSelection = useCallback((file: TelegramFile) => {
+        const key = getFileKey(file);
+        setSelectedKeys((keys) => keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
     }, []);
 
     const handleClearSelection = useCallback(() => {
-        setSelectedIds([]);
+        setSelectedKeys([]);
     }, []);
 
-    const handlePreview = useCallback((file: TelegramFile) => {
-        const ext = file.name.toLowerCase().split('.').pop() || '';
-        const isMedia = COMMON_EXTENSION_SETS.VIDEOS.has(ext) || COMMON_EXTENSION_SETS.AUDIO.has(ext);
-
-        if (isMedia) {
-            setPlayingFile(file);
-        } else {
-            setPreviewFile(file);
-        }
-    }, []);
-
-    const handleDragStart = useCallback((fileId: number) => {
-        setInternalDragFileId(fileId);
-    }, []);
-
-    const handleDragEnd = useCallback(() => {
-        setTimeout(() => setInternalDragFileId(null), 50);
+    const handleMoveSingle = useCallback((file: TelegramFile) => {
+        const key = getFileKey(file);
+        setSelectedKeys((keys) => (keys.includes(key) ? keys : [key]));
+        setShowMoveModal(true);
     }, []);
 
     const handleDropOnFolder = useCallback(async (e: React.DragEvent, targetFolderId: number | null) => {
         e.preventDefault();
         e.stopPropagation();
 
-        const dataTransferFileId = e.dataTransfer.getData("application/x-telegram-file-id");
+        const dragged = internalDragRef.current;
+        const dataKey = e.dataTransfer.getData('application/x-telegram-file-key');
+        const activeKey = dragged ? getFileKey(dragged) : dataKey;
 
-        if (activeFolderId === targetFolderId) return;
+        const keysToMove = activeKey && selectedKeys.includes(activeKey)
+            ? selectedKeys
+            : activeKey
+                ? [activeKey]
+                : [];
 
-        const fileId = internalDragRef.current || (dataTransferFileId ? parseInt(dataTransferFileId) : null);
+        if (keysToMove.length === 0) return;
 
-        if (fileId) {
-            try {
-                const idsToMove = selectedIds.includes(fileId) ? selectedIds : [fileId];
+        const keySet = new Set(keysToMove);
+        const filesToMove = displayedFiles.filter((f) => keySet.has(getFileKey(f)));
+        if (filesToMove.length === 0 && dragged) filesToMove.push(dragged);
 
-                await api.moveFiles(idsToMove, activeFolderId, targetFolderId);
-
-                refetch();
-
-                if (selectedIds.includes(fileId)) setSelectedIds([]);
-
-                toast.success(`Moved ${idsToMove.length} file(s).`);
-
-                setInternalDragFileId(null);
-            } catch {
-                toast.error(`Failed to move file(s).`);
-            }
+        const grouped = new Map<number | null, number[]>();
+        for (const f of filesToMove) {
+            const sourceId = resolveFileFolderId(f, activeFolderId);
+            if (sourceId === targetFolderId) continue;
+            const list = grouped.get(sourceId) || [];
+            list.push(f.id);
+            grouped.set(sourceId, list);
         }
-    }, [activeFolderId, selectedIds, refetch]);
+
+        if (grouped.size === 0) return;
+
+        try {
+            let moved = 0;
+            for (const [sourceId, ids] of grouped.entries()) {
+                await api.moveFiles(ids, sourceId, targetFolderId);
+                moved += ids.length;
+            }
+            refetch();
+            setSelectedKeys([]);
+            toast.success(`Moved ${moved} file(s).`);
+        } catch {
+            toast.error('Failed to move file(s).');
+        } finally {
+            setInternalDragFile(null);
+        }
+    }, [activeFolderId, displayedFiles, selectedKeys, refetch, setInternalDragFile]);
 
     const currentFolderName = activeFolderId === null
-        ? "Saved Messages"
-        : folders.find(f => f.id === activeFolderId)?.name || "Folder";
+        ? 'Saved Messages'
+        : folders.find((f) => f.id === activeFolderId)?.name || 'Folder';
 
-    const handleRootDragOver = (e: React.DragEvent) => {
-        if (internalDragRef.current) {
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'move';
-        }
-    };
-
-    const handleRootDragEnter = (e: React.DragEvent) => {
-        if (internalDragRef.current) {
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'move';
-        }
-    };
+    const previewFolderId = previewFile ? resolveFileFolderId(previewFile, activeFolderId) : activeFolderId;
+    const playingFolderId = playingFile ? resolveFileFolderId(playingFile, activeFolderId) : activeFolderId;
 
     return (
         <div
-            className="flex h-screen w-full overflow-hidden bg-telegram-bg relative"
-            onClick={() => setSelectedIds([])}
-            onDragOver={handleRootDragOver}
-            onDragEnter={handleRootDragEnter}
+            className="flex h-screen w-full overflow-hidden bg-telegram-bg text-telegram-text relative"
+            onClick={() => setSelectedKeys([])}
+            onDragOver={(e) => {
+                if (internalDragRef.current) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                }
+            }}
         >
             <ExternalDropBlocker onUploadClick={handleManualUpload} />
 
+            {/* Desktop Sidebar */}
+            {isMdUp && (
+                <div className="flex h-full shrink-0">
+                    <Sidebar
+                        folders={folders}
+                        activeFolderId={activeFolderId}
+                        setActiveFolderId={setActiveFolderId}
+                        onDrop={handleDropOnFolder}
+                        onDelete={handleFolderDelete}
+                        onCreate={handleCreateFolder}
+                        isSyncing={isSyncing}
+                        isConnected={isConnected}
+                        onSync={handleSyncFolders}
+                        onLogout={handleLogout}
+                        onOpenSettings={() => setShowSettings(true)}
+                        bandwidth={bandwidth || null}
+                        width={sidebarWidth}
+                        collapsed={sidebarCollapsed}
+                        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+                    />
+                    {!sidebarCollapsed && (
+                        <div
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label="Resize sidebar"
+                            onMouseDown={(e) => startResize('sidebar', e)}
+                            className="w-1 h-full cursor-col-resize hover:bg-telegram-primary/60 transition-colors shrink-0 -ml-0.5 z-10"
+                        />
+                    )}
+                </div>
+            )}
+
+            {/* Mobile Sidebar Drawer */}
+            {!isMdUp && mobileSidebarOpen && (
+                <div
+                    className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex"
+                    onClick={() => setMobileSidebarOpen(false)}
+                >
+                    <Sidebar
+                        folders={folders}
+                        activeFolderId={activeFolderId}
+                        setActiveFolderId={setActiveFolderId}
+                        onDrop={handleDropOnFolder}
+                        onDelete={handleFolderDelete}
+                        onCreate={handleCreateFolder}
+                        isSyncing={isSyncing}
+                        isConnected={isConnected}
+                        onSync={handleSyncFolders}
+                        onLogout={handleLogout}
+                        onOpenSettings={() => {
+                            setMobileSidebarOpen(false);
+                            setShowSettings(true);
+                        }}
+                        bandwidth={bandwidth || null}
+                        width={240}
+                        collapsed={false}
+                        onToggleCollapse={() => setMobileSidebarOpen(false)}
+                    />
+                </div>
+            )}
+
+            {/* Center Workspace */}
+            <main className="flex-1 flex flex-col min-w-0 min-h-0">
+                <TopBar
+                    currentFolderName={currentFolderName}
+                    loadedCount={displayedFiles.length}
+                    isLoadingMore={isLoadingMore}
+                    selectedCount={selectedKeys.length}
+                    onShowMoveModal={() => setShowMoveModal(true)}
+                    onBulkDownload={handleBulkDownload}
+                    onBulkDelete={handleBulkDelete}
+                    onClearSelection={handleClearSelection}
+                    onDownloadFolder={handleDownloadFolder}
+                    onUploadClick={handleManualUpload}
+                    searchTerm={searchTerm}
+                    onSearchChange={setSearchTerm}
+                    isGlobalSearch={isGlobalSearch}
+                    isSearching={isSearching}
+                    inspectorOpen={inspectorOpen}
+                    onToggleInspector={() => setInspectorOpen((o) => !o)}
+                    onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+                />
+
+                <FileExplorer
+                    files={displayedFiles}
+                    loading={isLoading || isSearching}
+                    error={error}
+                    viewMode={viewMode}
+                    onViewModeChange={setViewMode}
+                    thumbSize={thumbSize}
+                    onThumbSizeChange={setThumbSize}
+                    sortField={sortField}
+                    sortDirection={sortDirection}
+                    onSortChange={handleSortChange}
+                    selectedKeys={selectedKeys}
+                    activeFolderId={activeFolderId}
+                    currentFolderName={currentFolderName}
+                    isGlobalSearch={isGlobalSearch}
+                    searchTerm={searchTerm}
+                    onClearSearch={() => setSearchTerm('')}
+                    onRetry={refetch}
+                    onFileClick={handleFileClick}
+                    onDelete={handleDelete}
+                    onDownload={handleDownload}
+                    onMoveSingle={handleMoveSingle}
+                    onPreview={handlePreview}
+                    onManualUpload={handleManualUpload}
+                    onSelectionClear={handleClearSelection}
+                    onToggleSelection={handleToggleSelection}
+                    onDrop={handleDropOnFolder}
+                    onDragStart={setInternalDragFile}
+                    onDragEnd={() => setTimeout(() => setInternalDragFile(null), 50)}
+                    onDisplayedFilesChange={setOrderedFiles}
+                    onColumnsChange={handleColumnsChange}
+                />
+
+                {isLoadingMore && (
+                    <div className="h-7 px-3.5 border-t border-telegram-border bg-telegram-surface text-[11px] text-telegram-subtext flex items-center gap-2 shrink-0">
+                        <div className="w-3 h-3 border-2 border-telegram-primary border-t-transparent rounded-full animate-spin" />
+                        <span>Loading more items… ({allFiles.length} loaded)</span>
+                    </div>
+                )}
+            </main>
+
+            {/* Desktop Inspector */}
+            {inspectorOpen && isLgUp && (
+                <div className="flex h-full shrink-0">
+                    <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="Resize inspector"
+                        onMouseDown={(e) => startResize('inspector', e)}
+                        className="w-1 h-full cursor-col-resize hover:bg-telegram-primary/60 transition-colors shrink-0 -mr-0.5 z-10"
+                    />
+                    <InspectorPanel
+                        selectedFiles={selectedFiles}
+                        activeFolderId={activeFolderId}
+                        folders={folders}
+                        totalLoadedCount={displayedFiles.length}
+                        isLoadingMore={isLoadingMore}
+                        isGlobalSearch={isGlobalSearch}
+                        onPreview={handlePreview}
+                        onDownload={handleDownload}
+                        onDelete={handleDelete}
+                        onMoveSelected={() => setShowMoveModal(true)}
+                        onBulkDownload={handleBulkDownload}
+                        onBulkDelete={handleBulkDelete}
+                        onClose={() => setInspectorOpen(false)}
+                        width={inspectorWidth}
+                    />
+                </div>
+            )}
+
+            {/* Narrow-Screen Inspector Overlay */}
+            {inspectorOpen && !isLgUp && (
+                <div
+                    className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex justify-end"
+                    onClick={() => setInspectorOpen(false)}
+                >
+                    <InspectorPanel
+                        selectedFiles={selectedFiles}
+                        activeFolderId={activeFolderId}
+                        folders={folders}
+                        totalLoadedCount={displayedFiles.length}
+                        isLoadingMore={isLoadingMore}
+                        isGlobalSearch={isGlobalSearch}
+                        onPreview={handlePreview}
+                        onDownload={handleDownload}
+                        onDelete={handleDelete}
+                        onMoveSelected={() => setShowMoveModal(true)}
+                        onBulkDownload={handleBulkDownload}
+                        onBulkDelete={handleBulkDelete}
+                        onClose={() => setInspectorOpen(false)}
+                        width={Math.min(300, typeof window !== 'undefined' ? window.innerWidth - 32 : 280)}
+                    />
+                </div>
+            )}
+
+            {/* Modals & Overlays */}
             <AnimatePresence>
                 {showMoveModal && (
                     <MoveToFolderModal
                         folders={folders}
                         onClose={() => setShowMoveModal(false)}
-                        onSelect={handleBulkMove}
-                        activeFolderId={activeFolderId}
+                        onSelect={(targetId) => handleBulkMove(targetId, () => setShowMoveModal(false))}
+                        activeFolderId={isGlobalSearch ? undefined : activeFolderId}
                         key="move-modal"
                     />
                 )}
@@ -301,90 +636,37 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     <MediaPlayer
                         file={playingFile}
                         onClose={() => setPlayingFile(null)}
-                        activeFolderId={activeFolderId}
+                        activeFolderId={playingFolderId}
                         key="media-player"
                     />
                 )}
-                {isDragging && internalDragFileId === null && <DragDropOverlay key="drag-drop-overlay" />}
+                {isDragging && internalDragFile === null && <DragDropOverlay key="drag-drop-overlay" />}
             </AnimatePresence>
-
-            <Sidebar
-                folders={folders}
-                activeFolderId={activeFolderId}
-                setActiveFolderId={setActiveFolderId}
-                onDrop={handleDropOnFolder}
-                onDelete={handleFolderDelete}
-                onCreate={handleCreateFolder}
-                isSyncing={isSyncing}
-                isConnected={isConnected}
-                onSync={handleSyncFolders}
-                onLogout={handleLogout}
-                bandwidth={bandwidth || null}
-            />
-
-            <main className="flex-1 flex flex-col" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
-                <TopBar
-                    currentFolderName={currentFolderName}
-                    selectedIds={selectedIds}
-                    onShowMoveModal={() => setShowMoveModal(true)}
-                    onBulkDownload={handleBulkDownload}
-                    onBulkDelete={handleBulkDelete}
-                    onDownloadFolder={handleDownloadFolder}
-                    viewMode={viewMode}
-                    setViewMode={setViewMode}
-                    searchTerm={searchTerm}
-                    onSearchChange={setSearchTerm}
-                />
-                {searchTerm.length > 2 && (
-                    <div className="px-6 pt-4 pb-0">
-                        <h2 className="text-sm font-medium text-telegram-subtext">
-                            Search Results for <span className="text-telegram-primary">"{searchTerm}"</span>
-                        </h2>
-                    </div>
-                )}
-                <FileExplorer
-                    files={displayedFiles}
-                    loading={isLoading || isSearching}
-                    error={error}
-                    viewMode={viewMode}
-                    selectedIds={selectedIds}
-                    activeFolderId={activeFolderId}
-                    onFileClick={handleFileClick}
-                    onDelete={handleDelete}
-                    onDownload={handleDownload}
-                    onPreview={handlePreview}
-                    onManualUpload={handleManualUpload}
-                    onSelectionClear={handleClearSelection}
-                    onToggleSelection={handleToggleSelection}
-                    onDrop={handleDropOnFolder}
-                    onDragStart={handleDragStart}
-                    onDragEnd={handleDragEnd}
-                />
-                {isLoadingMore && (
-                    <div className="px-6 py-2 text-xs text-telegram-subtext flex items-center gap-2">
-                        <div className="w-3 h-3 border-2 border-telegram-primary border-t-transparent rounded-full animate-spin" />
-                        Loading more files… ({allFiles.length} loaded)
-                    </div>
-                )}
-            </main>
 
             {previewFile && (
                 <PreviewModal
                     file={previewFile}
-                    activeFolderId={activeFolderId}
+                    activeFolderId={previewFolderId}
+                    onDownload={() => handleDownload(previewFile)}
                     onClose={() => setPreviewFile(null)}
                 />
             )}
 
-            <UploadQueue
-                items={uploadQueue}
-                onClearFinished={() => setUploadQueue(q => q.filter(i => i.status !== 'success' && i.status !== 'error'))}
-                onCancelAll={handleCancelAllUploads}
-            />
-            <DownloadQueue
-                items={downloadQueue}
-                onClearFinished={clearDownloads}
-                onCancelAll={cancelAllDownloads}
+            {showSettings && (
+                <SettingsModal
+                    isConnected={isConnected}
+                    onClose={() => setShowSettings(false)}
+                    onLogout={handleLogout}
+                />
+            )}
+
+            <TransferTray
+                uploads={uploadQueue}
+                downloads={downloadQueue}
+                onClearUploads={() => setUploadQueue((q) => q.filter((i) => i.status !== 'success' && i.status !== 'error'))}
+                onCancelUploads={handleCancelAllUploads}
+                onClearDownloads={clearDownloads}
+                onCancelDownloads={cancelAllDownloads}
             />
         </div>
     );

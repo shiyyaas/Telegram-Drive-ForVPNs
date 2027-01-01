@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
-import { Plus, HardDrive, Folder } from 'lucide-react';
+import { X, HardDrive, Folder } from 'lucide-react';
 import { TelegramFolder } from '../../types';
 
 interface MoveToFolderModalProps {
     folders: TelegramFolder[];
     onClose: () => void;
     onSelect: (id: number | null) => void;
-    activeFolderId: number | null;
+    activeFolderId?: number | null;
 }
 
 export function MoveToFolderModal({ folders, onClose, onSelect, activeFolderId }: MoveToFolderModalProps) {
@@ -22,60 +22,73 @@ export function MoveToFolderModal({ folders, onClose, onSelect, activeFolderId }
         return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [onClose]);
 
+    const showSavedMessages = activeFolderId === undefined || activeFolderId !== null;
+    const availableFolders = activeFolderId === undefined
+        ? folders
+        : folders.filter((f) => f.id !== activeFolderId);
+
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
+        <div
+            className="fixed inset-0 z-[140] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onClick={onClose}
+        >
             <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="move-to-folder-title"
-                className="bg-telegram-surface border border-telegram-border rounded-xl w-80 shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
-                onClick={e => e.stopPropagation()}
+                className="bg-telegram-surface border border-telegram-border rounded-xl w-full max-w-xs shadow-2xl overflow-hidden flex flex-col max-h-[75vh]"
+                onClick={(e) => e.stopPropagation()}
             >
-                <div className="p-4 border-b border-telegram-border flex justify-between items-center">
-                    <h3 id="move-to-folder-title" className="text-telegram-text font-medium">Move to Folder</h3>
+                <div className="px-4 py-3 border-b border-telegram-border flex justify-between items-center">
+                    <h3 id="move-to-folder-title" className="text-sm font-semibold text-telegram-text">
+                        Move to Folder
+                    </h3>
                     <button
+                        type="button"
                         onClick={onClose}
                         aria-label="Close modal"
-                        title="Close modal"
-                        className="p-1 rounded text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary"
+                        title="Close"
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
                     >
-                        <Plus className="w-5 h-5 rotate-45" />
+                        <X className="w-4 h-4" />
                     </button>
                 </div>
-                <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                    {activeFolderId !== null && (
+
+                <div className="p-2 text-[11px] text-telegram-muted border-b border-telegram-border/60 bg-telegram-elevated/40 px-4">
+                    Moving forwards files to the destination channel and deletes the originals.
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+                    {showSavedMessages && (
                         <button
+                            type="button"
                             onClick={() => onSelect(null)}
-                            className="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-left text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary"
+                            className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-md text-xs font-medium text-left text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
                         >
-                            <div className="w-8 h-8 rounded bg-telegram-primary/20 flex items-center justify-center text-telegram-primary">
-                                <HardDrive className="w-4 h-4" />
-                            </div>
-                            <span className="font-medium">Saved Messages</span>
+                            <HardDrive className="w-4 h-4 text-telegram-primary shrink-0" />
+                            <span className="truncate">Saved Messages</span>
                         </button>
                     )}
 
-                    {folders.map((f: any) => {
-                        if (f.id === activeFolderId) return null;
-                        return (
-                            <button
-                                key={f.id}
-                                onClick={() => onSelect(f.id)}
-                                className="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-left text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary"
-                            >
-                                <div className="w-8 h-8 rounded bg-telegram-hover flex items-center justify-center text-telegram-text">
-                                    <Folder className="w-4 h-4" />
-                                </div>
-                                <span className="font-medium">{f.name}</span>
-                            </button>
-                        )
-                    })}
+                    {availableFolders.map((f) => (
+                        <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => onSelect(f.id)}
+                            className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-md text-xs font-medium text-left text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                        >
+                            <Folder className="w-4 h-4 text-telegram-subtext shrink-0" />
+                            <span className="truncate">{f.name}</span>
+                        </button>
+                    ))}
 
-                    {folders.length === 0 && activeFolderId === null && (
-                        <div className="p-4 text-center text-xs text-telegram-subtext">No other folders available. Create one first!</div>
+                    {availableFolders.length === 0 && !showSavedMessages && (
+                        <div className="p-4 text-center text-xs text-telegram-muted">
+                            No other folders available. Create one first.
+                        </div>
                     )}
                 </div>
             </div>
         </div>
-    )
+    );
 }

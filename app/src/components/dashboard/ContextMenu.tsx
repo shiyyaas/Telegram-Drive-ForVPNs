@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, HardDrive, Trash2, FolderOpen, Pencil, Play } from 'lucide-react';
+import { Eye, Download, Trash2, FolderOpen, FolderInput, Play } from 'lucide-react';
 import { TelegramFile } from '../../types';
 import { COMMON_EXTENSION_SETS } from '../../utils/fileExtensions';
 
@@ -9,97 +9,129 @@ interface ContextMenuProps {
     file: TelegramFile;
     onClose: () => void;
     onDownload: () => void;
+    onMove: () => void;
     onDelete: () => void;
     onPreview: () => void;
 }
 
-export function ContextMenu({ x, y, file, onClose, onDownload, onDelete, onPreview }: ContextMenuProps) {
+export function ContextMenu({
+    x,
+    y,
+    file,
+    onClose,
+    onDownload,
+    onMove,
+    onDelete,
+    onPreview,
+}: ContextMenuProps) {
     const [adjustedPos, setAdjustedPos] = useState({ x, y });
     const menuRef = useRef<HTMLDivElement>(null);
 
-    // Adjust position to stay in bounds
     useEffect(() => {
         if (menuRef.current) {
             const rect = menuRef.current.getBoundingClientRect();
             let newX = x;
             let newY = y;
-
-            if (x + rect.width > window.innerWidth) {
-                newX = x - rect.width;
-            }
-            if (y + rect.height > window.innerHeight) {
-                newY = y - rect.height;
-            }
+            if (x + rect.width > window.innerWidth) newX = Math.max(8, x - rect.width);
+            if (y + rect.height > window.innerHeight) newY = Math.max(8, y - rect.height);
             setAdjustedPos({ x: newX, y: newY });
         }
     }, [x, y]);
 
-    // Close on outside click
     useEffect(() => {
-        const handleClick = () => onClose();
-        const handleResize = () => onClose();
-
-        window.addEventListener('click', handleClick);
-        window.addEventListener('resize', handleResize);
-        window.addEventListener('contextmenu', handleClick); // Close if right click elsewhere
-
+        const handleClose = () => onClose();
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onClose();
+        };
+        window.addEventListener('click', handleClose);
+        window.addEventListener('resize', handleClose);
+        window.addEventListener('contextmenu', handleClose);
+        window.addEventListener('keydown', handleKeyDown);
         return () => {
-            window.removeEventListener('click', handleClick);
-            window.removeEventListener('resize', handleResize);
-            window.removeEventListener('contextmenu', handleClick);
+            window.removeEventListener('click', handleClose);
+            window.removeEventListener('resize', handleClose);
+            window.removeEventListener('contextmenu', handleClose);
+            window.removeEventListener('keydown', handleKeyDown);
         };
     }, [onClose]);
+
+    const ext = file.name.toLowerCase().split('.').pop() || '';
+    const isMedia = COMMON_EXTENSION_SETS.VIDEOS.has(ext) || COMMON_EXTENSION_SETS.AUDIO.has(ext);
 
     return (
         <div
             ref={menuRef}
-            className="fixed z-50 min-w-[200px] bg-telegram-surface/95 backdrop-blur-xl border border-telegram-border rounded-lg shadow-2xl p-1.5 animate-in fade-in zoom-in-95 duration-100 flex flex-col gap-0.5"
+            role="menu"
+            className="fixed z-50 min-w-[196px] bg-telegram-surface border border-telegram-border rounded-lg shadow-2xl p-1 flex flex-col gap-0.5"
             style={{ left: adjustedPos.x, top: adjustedPos.y }}
             onClick={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
         >
-            <div className="px-2 py-1.5 text-xs text-telegram-subtext font-medium truncate max-w-[180px] border-b border-telegram-border mb-1">
+            <div className="px-2.5 py-1.5 text-[11px] text-telegram-subtext font-medium truncate max-w-[184px] border-b border-telegram-border mb-0.5">
                 {file.name}
             </div>
 
-            {file.type !== 'folder' && (
-                <button onClick={onPreview} className="flex items-center gap-2 px-2 py-1.5 text-sm text-telegram-text hover:bg-telegram-hover rounded transition-colors text-left w-full">
-                    {(() => { const ext = file.name.toLowerCase().split('.').pop() || ''; return COMMON_EXTENSION_SETS.VIDEOS.has(ext) || COMMON_EXTENSION_SETS.AUDIO.has(ext); })() ? (
+            {file.type !== 'folder' ? (
+                <button
+                    type="button"
+                    role="menuitem"
+                    onClick={onPreview}
+                    className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-telegram-text hover:bg-telegram-hover rounded-md transition-colors text-left w-full"
+                >
+                    {isMedia ? (
                         <>
-                            <Play className="w-4 h-4 text-telegram-primary" />
-                            Play
+                            <Play className="w-3.5 h-3.5 text-telegram-primary" />
+                            <span>Play</span>
                         </>
                     ) : (
                         <>
-                            <Eye className="w-4 h-4 text-blue-500" />
-                            Preview
+                            <Eye className="w-3.5 h-3.5 text-telegram-primary" />
+                            <span>Preview</span>
                         </>
                     )}
                 </button>
-            )}
-
-            {file.type === 'folder' && (
-                <button onClick={onPreview} className="flex items-center gap-2 px-2 py-1.5 text-sm text-telegram-text hover:bg-telegram-hover rounded transition-colors text-left w-full">
-                    <FolderOpen className="w-4 h-4 text-yellow-500" />
-                    Open
+            ) : (
+                <button
+                    type="button"
+                    role="menuitem"
+                    onClick={onPreview}
+                    className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-telegram-text hover:bg-telegram-hover rounded-md transition-colors text-left w-full"
+                >
+                    <FolderOpen className="w-3.5 h-3.5 text-telegram-primary" />
+                    <span>Open</span>
                 </button>
             )}
 
-            <button onClick={onDownload} className="flex items-center gap-2 px-2 py-1.5 text-sm text-telegram-text hover:bg-telegram-hover rounded transition-colors text-left w-full">
-                <HardDrive className="w-4 h-4 text-green-500" />
-                Download
+            <button
+                type="button"
+                role="menuitem"
+                onClick={onDownload}
+                className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-telegram-text hover:bg-telegram-hover rounded-md transition-colors text-left w-full"
+            >
+                <Download className="w-3.5 h-3.5 text-telegram-success" />
+                <span>Download</span>
             </button>
 
-            <button disabled className="flex items-center gap-2 px-2 py-1.5 text-sm text-telegram-subtext hover:bg-telegram-hover rounded transition-colors text-left w-full cursor-not-allowed opacity-50">
-                <Pencil className="w-4 h-4" />
-                Rename
+            <button
+                type="button"
+                role="menuitem"
+                onClick={onMove}
+                className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-telegram-text hover:bg-telegram-hover rounded-md transition-colors text-left w-full"
+            >
+                <FolderInput className="w-3.5 h-3.5 text-telegram-subtext" />
+                <span>Move to…</span>
             </button>
 
-            <div className="h-px bg-telegram-border my-1" />
+            <div className="h-px bg-telegram-border my-0.5" />
 
-            <button onClick={onDelete} className="flex items-center gap-2 px-2 py-1.5 text-sm text-red-500 hover:bg-red-500/10 rounded transition-colors text-left w-full">
-                <Trash2 className="w-4 h-4" />
-                Delete
+            <button
+                type="button"
+                role="menuitem"
+                onClick={onDelete}
+                className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-telegram-danger hover:bg-telegram-danger/10 rounded-md transition-colors text-left w-full"
+            >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
             </button>
         </div>
     );

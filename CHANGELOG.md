@@ -11,7 +11,17 @@
 
 ### Features
 
-- **Media Categorization Filter** - Added client-side category toggle controls (All, Videos, Photos) above the file grid/list with efficient React memory memoization and empty state fallback.
+- **Visual File Workspace Redesign** - Rebuilt the frontend using the dark charcoal and light design tokens in `Design.md`, with a collapsible/resizable three-pane workspace (navigation sidebar, central gallery, and contextual details inspector) and locally persisted workspace preferences.
+- **Virtualized Gallery Layouts** - Redesigned Grid and List layouts and added virtualized Justified and Waterfall layouts with thumbnail size controls, aspect-ratio caching without fetching originals, and selection preservation across layout switches.
+- **Redesigned Screens & Dialogs** - Updated authentication wizard, image/file preview modal, media player, PDF viewer styling, move modal, confirmation dialog, unified collapsible transfer tray, settings & proxy modal, empty/error/retry states, and context menu (removed non-functional Rename action; added Move to…).
+- **Keyboard Navigation** - Added `Space` preview toggle, `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown` grid/list movement, `Ctrl+A` visible-scope selection, `Ctrl+F` search focus, and prioritized `Escape` closing.
+
+### Bug Fixes
+
+- **Composite File Identity & Source Targeting** - Keyed files and selection by `folder_id + id` instead of message ID alone so duplicate message IDs from different Telegram chats remain distinct, and grouped move/delete/download/preview operations by each file's true source folder.
+- **Stale Global Search Protection** - Added sequence tracking to cancel out-of-order global search responses and clearly labeled the 50-result cross-chat search scope.
+- **Thumbnail Caching & Concurrency** - Added an LRU in-memory thumbnail cache (500 entries) with request deduplication, `AbortSignal` cancellation, and a concurrency limit of 4 fetches to reduce VPN traffic.
+- **Responsive Panel Mounting** - Mounted only one sidebar and one inspector instance across desktop and compact breakpoints to eliminate duplicate DOM nodes and thumbnail requests.
 
 ---
 

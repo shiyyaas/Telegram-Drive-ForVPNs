@@ -10,6 +10,7 @@ const NEXT_PAGE_SIZE = 200;   // Larger chunks for background loading
 function transformFile(f: FilePage['files'][0]): TelegramFile {
     return {
         ...f,
+        folder_id: f.folder_id ?? null,
         sizeStr: formatBytes(f.size),
         type: f.icon_type === 'folder' ? 'folder' : 'file',
     };

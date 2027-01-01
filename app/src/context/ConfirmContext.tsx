@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { AlertTriangle } from 'lucide-react';
 
 interface ConfirmOptions {
     title: string;
@@ -39,7 +40,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         if (!isOpen) return;
-
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -47,7 +47,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 handleCancel();
             }
         };
-
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [isOpen, handleCancel]);
@@ -59,7 +58,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {children}
             {isOpen && (
                 <div
-                    className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm"
+                    className="fixed inset-0 z-[220] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
                     onClick={handleCancel}
                 >
                     <div
@@ -67,27 +66,42 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                         aria-modal="true"
                         aria-labelledby="confirm-dialog-title"
                         aria-describedby="confirm-dialog-message"
-                        className="bg-[#1c1c1c] border border-white/10 rounded-xl p-6 w-96 shadow-2xl animate-in zoom-in-95"
-                        onClick={e => e.stopPropagation()}
+                        className="bg-telegram-surface border border-telegram-border rounded-xl p-5 w-full max-w-sm shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
                     >
-                        <h3 id="confirm-dialog-title" className="text-lg font-medium text-white mb-2">
-                            {options.title}
-                        </h3>
-                        <p id="confirm-dialog-message" className="text-telegram-subtext text-sm mb-6 whitespace-pre-line">
-                            {options.message}
-                        </p>
-                        <div className="flex justify-end gap-3">
+                        <div className="flex items-start gap-3 mb-4">
+                            {isDanger && (
+                                <div className="w-9 h-9 rounded-lg bg-telegram-danger/10 text-telegram-danger flex items-center justify-center shrink-0">
+                                    <AlertTriangle className="w-4 h-4" />
+                                </div>
+                            )}
+                            <div className="min-w-0">
+                                <h3 id="confirm-dialog-title" className="text-sm font-semibold text-telegram-text">
+                                    {options.title}
+                                </h3>
+                                <p id="confirm-dialog-message" className="text-xs text-telegram-subtext mt-1 whitespace-pre-line leading-relaxed">
+                                    {options.message}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2">
                             <button
+                                type="button"
                                 autoFocus={isDanger}
                                 onClick={handleCancel}
-                                className="px-4 py-2 rounded-lg text-sm font-medium hover:bg-white/5 text-telegram-subtext transition focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none"
+                                className="h-8 px-3.5 rounded-md text-xs font-medium bg-telegram-elevated hover:bg-telegram-hover border border-telegram-border text-telegram-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
                             >
                                 {options.cancelText || 'Cancel'}
                             </button>
                             <button
+                                type="button"
                                 autoFocus={!isDanger}
                                 onClick={handleConfirm}
-                                className={`px-4 py-2 rounded-lg text-sm font-medium transition focus-visible:ring-2 focus-visible:outline-none ${isDanger ? 'bg-red-500/10 text-red-400 hover:bg-red-500/20 focus-visible:ring-red-400' : 'bg-telegram-primary text-white hover:bg-telegram-primary/90 focus-visible:ring-telegram-primary'}`}
+                                className={`h-8 px-3.5 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                                    isDanger
+                                        ? 'bg-telegram-danger hover:bg-telegram-danger/90 text-white focus-visible:ring-telegram-danger'
+                                        : 'btn-primary focus-visible:ring-telegram-focus'
+                                }`}
                             >
                                 {options.confirmText || 'Confirm'}
                             </button>

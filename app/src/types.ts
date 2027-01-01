@@ -1,14 +1,4 @@
-export interface TelegramFile {
-    id: number;
-    name: string;
-    size: number;
-    sizeStr: string; // Formatted size
-    created_at?: string;
-    type?: 'folder' | 'file'; // implied icon_type
-    // Add other fields if backend sends them
-}
-
-/** Raw file metadata as returned by the Rust backend (before frontend transforms) */
+/** Raw file metadata as returned by the Rust backend */
 export interface FileMetadataRaw {
     id: number;
     folder_id: number | null;
@@ -21,6 +11,11 @@ export interface FileMetadataRaw {
 }
 
 export type FileMetadata = FileMetadataRaw;
+
+export interface TelegramFile extends FileMetadataRaw {
+    sizeStr: string;
+    type: 'folder' | 'file';
+}
 
 /** Paginated response from cmd_get_files */
 export interface FilePage {
@@ -58,4 +53,24 @@ export interface DownloadItem {
     folderId: number | null;
     status: 'pending' | 'downloading' | 'success' | 'error';
     error?: string;
+}
+
+export type GalleryLayout = 'grid' | 'list' | 'justified' | 'waterfall';
+export type SortField = 'name' | 'size' | 'date';
+export type SortDirection = 'asc' | 'desc';
+export type MediaFilter = 'all' | 'photo' | 'video';
+
+/**
+ * Composite identity key for a Telegram file.
+ * Message IDs are only unique within a single chat/channel, so folder_id + id is required.
+ */
+export function getFileKey(file: { id: number; folder_id?: number | null }): string {
+    return `${file.folder_id ?? 'home'}:${file.id}`;
+}
+
+export function resolveFileFolderId(
+    file: { folder_id?: number | null },
+    fallbackFolderId: number | null
+): number | null {
+    return file.folder_id !== undefined ? file.folder_id : fallbackFolderId;
 }

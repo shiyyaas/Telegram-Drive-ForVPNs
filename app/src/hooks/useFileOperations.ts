@@ -3,92 +3,146 @@ import { api } from '../services/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useConfirm } from '../context/ConfirmContext';
-import { TelegramFile } from '../types';
+import { TelegramFile, getFileKey, resolveFileFolderId } from '../types';
 import { formatBytes } from '../utils';
 
 export function useFileOperations(
     activeFolderId: number | null,
-    selectedIds: number[],
-    setSelectedIds: (ids: number[]) => void,
+    selectedKeys: string[],
+    setSelectedKeys: (keys: string[]) => void,
     displayedFiles: TelegramFile[],
     onRefresh?: () => void,
 ) {
     const queryClient = useQueryClient();
     const { confirm } = useConfirm();
 
-    const handleDelete = useCallback(async (id: number) => {
-        if (!await confirm({ title: "Delete File", message: "Are you sure you want to delete this file?", confirmText: "Delete", variant: 'danger' })) return;
+    const getSelectedFiles = useCallback(() => {
+        const keySet = new Set(selectedKeys);
+        return displayedFiles.filter((f) => keySet.has(getFileKey(f)));
+    }, [selectedKeys, displayedFiles]);
+
+    const handleDelete = useCallback(async (file: TelegramFile) => {
+        const targetFolderId = resolveFileFolderId(file, activeFolderId);
+        if (!await confirm({
+            title: "Delete File",
+            message: `Are you sure you want to permanently delete "${file.name}"?\nThis removes the message from Telegram and cannot be undone.`,
+            confirmText: "Delete",
+            variant: 'danger',
+        })) return;
+
         try {
-            await api.deleteFile(id, activeFolderId);
-            if (onRefresh) onRefresh(); else queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
-            toast.success("File deleted");
+            await api.deleteFile(file.id, targetFolderId);
+            if (onRefresh) onRefresh();
+            else queryClient.invalidateQueries({ queryKey: ['files', targetFolderId] });
+            toast.success(`Deleted "${file.name}"`);
         } catch (e) {
             toast.error(`Delete failed: ${e}`);
         }
     }, [activeFolderId, confirm, onRefresh, queryClient]);
 
     const handleBulkDelete = useCallback(async () => {
-        if (selectedIds.length === 0) return;
-        if (!await confirm({ title: "Delete Files", message: `Are you sure you want to delete ${selectedIds.length} files?`, confirmText: "Delete All", variant: 'danger' })) return;
+        const targetFiles = getSelectedFiles();
+        if (targetFiles.length === 0) return;
+
+        if (!await confirm({
+            title: `Delete ${targetFiles.length} ${targetFiles.length === 1 ? 'File' : 'Files'}`,
+            message: `Are you sure you want to permanently delete ${targetFiles.length} selected item(s)?\nThis removes the messages from Telegram and cannot be undone.`,
+            confirmText: targetFiles.length === 1 ? "Delete" : "Delete All",
+            variant: 'danger',
+        })) return;
 
         let success = 0;
         let fail = 0;
-        for (const id of selectedIds) {
+        for (const file of targetFiles) {
+            const targetFolderId = resolveFileFolderId(file, activeFolderId);
             try {
-                await api.deleteFile(id, activeFolderId);
+                await api.deleteFile(file.id, targetFolderId);
                 success++;
             } catch {
                 fail++;
             }
         }
-        setSelectedIds([]);
-        if (onRefresh) onRefresh(); else queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
-        if (success > 0) toast.success(`Deleted ${success} files.`);
-        if (fail > 0) toast.error(`Failed to delete ${fail} files.`);
-    }, [selectedIds, confirm, activeFolderId, setSelectedIds, onRefresh, queryClient]);
+        setSelectedKeys([]);
+        if (onRefresh) onRefresh();
+        else queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+        if (success > 0) toast.success(`Deleted ${success} file(s).`);
+        if (fail > 0) toast.error(`Failed to delete ${fail} file(s).`);
+    }, [getSelectedFiles, confirm, activeFolderId, setSelectedKeys, onRefresh, queryClient]);
 
-    const handleDownload = useCallback(async (id: number, name: string) => {
+    const handleDownload = useCallback(async (file: TelegramFile) => {
+        const targetFolderId = resolveFileFolderId(file, activeFolderId);
         try {
-            toast.info(`Download started: ${name}`);
-            await api.downloadFile(id, name, activeFolderId);
-            toast.success(`Download complete: ${name}`);
+            toast.info(`Download started: ${file.name}`);
+            await api.downloadFile(file.id, file.name, targetFolderId);
+            toast.success(`Download complete: ${file.name}`);
         } catch (e) {
             toast.error(`Download failed: ${e}`);
         }
     }, [activeFolderId]);
 
     const handleBulkDownload = useCallback(async () => {
-        if (selectedIds.length === 0) return;
+        const targetFiles = getSelectedFiles();
+        if (targetFiles.length === 0) return;
+
         try {
             let successCount = 0;
-            const targetFiles = displayedFiles.filter((f) => selectedIds.includes(f.id));
-            toast.info(`Starting batch download of ${targetFiles.length} files...`);
+            toast.info(`Starting download of ${targetFiles.length} file(s)...`);
 
             for (const file of targetFiles) {
+                const targetFolderId = resolveFileFolderId(file, activeFolderId);
                 try {
-                    await api.downloadFile(file.id, file.name, activeFolderId);
+                    await api.downloadFile(file.id, file.name, targetFolderId);
                     successCount++;
-                } catch { }
+                } catch {
+                    // individual failure counted via successCount
+                }
             }
-            toast.success(`Downloaded ${successCount} files.`);
-            setSelectedIds([]);
+            if (successCount > 0) {
+                toast.success(`Downloaded ${successCount} of ${targetFiles.length} file(s).`);
+            } else {
+                toast.error('Failed to download selected file(s).');
+            }
+            setSelectedKeys([]);
         } catch (e) {
             toast.error(`Bulk download failed: ${e}`);
         }
-    }, [selectedIds, displayedFiles, activeFolderId, setSelectedIds]);
+    }, [getSelectedFiles, activeFolderId, setSelectedKeys]);
 
     const handleBulkMove = useCallback(async (targetFolderId: number | null, onSuccess?: () => void) => {
-        if (selectedIds.length === 0) return;
+        const targetFiles = getSelectedFiles();
+        if (targetFiles.length === 0) return;
+
+        // Group files by their actual source folder so global search selections move safely
+        const grouped = new Map<number | null, number[]>();
+        for (const file of targetFiles) {
+            const sourceFolderId = resolveFileFolderId(file, activeFolderId);
+            if (sourceFolderId === targetFolderId) continue;
+            const list = grouped.get(sourceFolderId) || [];
+            list.push(file.id);
+            grouped.set(sourceFolderId, list);
+        }
+
+        if (grouped.size === 0) {
+            toast.info('Selected files are already in the target folder.');
+            if (onSuccess) onSuccess();
+            return;
+        }
+
         try {
-            await api.moveFiles(selectedIds, activeFolderId, targetFolderId);
-            toast.success(`Moved ${selectedIds.length} files.`);
-            if (onRefresh) onRefresh(); else queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
-            setSelectedIds([]);
+            let movedCount = 0;
+            for (const [sourceFolderId, ids] of grouped.entries()) {
+                await api.moveFiles(ids, sourceFolderId, targetFolderId);
+                movedCount += ids.length;
+            }
+            toast.success(`Moved ${movedCount} file(s).`);
+            if (onRefresh) onRefresh();
+            else queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+            setSelectedKeys([]);
             if (onSuccess) onSuccess();
         } catch {
             toast.error('Failed to move files');
         }
-    }, [selectedIds, activeFolderId, onRefresh, queryClient, setSelectedIds]);
+    }, [getSelectedFiles, activeFolderId, onRefresh, queryClient, setSelectedKeys]);
 
     const handleDownloadFolder = useCallback(async () => {
         if (displayedFiles.length === 0) {
@@ -97,14 +151,17 @@ export function useFileOperations(
         }
         try {
             let successCount = 0;
-            toast.info(`Downloading folder contents (${displayedFiles.length} files)...`);
+            toast.info(`Downloading ${displayedFiles.length} loaded file(s)...`);
             for (const file of displayedFiles) {
+                const targetFolderId = resolveFileFolderId(file, activeFolderId);
                 try {
-                    await api.downloadFile(file.id, file.name, activeFolderId);
+                    await api.downloadFile(file.id, file.name, targetFolderId);
                     successCount++;
-                } catch { }
+                } catch {
+                    // continue remaining files
+                }
             }
-            toast.success(`Folder Download Complete: ${successCount} files.`);
+            toast.success(`Download complete: ${successCount} of ${displayedFiles.length} file(s).`);
         } catch (e) {
             toast.error("Error: " + e);
         }
@@ -115,6 +172,7 @@ export function useFileOperations(
             const results = await api.searchGlobal(query);
             return results.map(f => ({
                 ...f,
+                folder_id: f.folder_id ?? null,
                 sizeStr: formatBytes(f.size),
                 type: f.icon_type === 'folder' ? 'folder' : 'file',
             }));

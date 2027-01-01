@@ -47,24 +47,22 @@ function AppContent() {
 
   if (isCheckingAuth) {
     return (
-      <div className="h-screen w-screen auth-gradient flex items-center justify-center p-6 relative">
+      <div className="h-screen w-screen auth-canvas flex items-center justify-center p-6">
         <div className="text-center space-y-4">
-          <div className="w-20 h-20 mx-auto flex items-center justify-center animate-pulse">
-            <img src="/logo.svg" alt="Logo" className="w-full h-full" />
+          <div className="w-14 h-14 mx-auto flex items-center justify-center">
+            <img src="/logo.svg" alt="Telegram Drive" className="w-full h-full" />
           </div>
           <div className="flex items-center justify-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-            <div className="w-2 h-2 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-            <div className="w-2 h-2 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+            <div className="w-4 h-4 border-2 border-telegram-primary border-t-transparent rounded-full animate-spin" />
+            <p className="text-xs text-telegram-subtext font-medium">Checking local session…</p>
           </div>
-          <p className="text-sm text-white/60 font-medium">Checking session...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <main className="h-screen w-screen text-telegram-text overflow-hidden selection:bg-telegram-primary/30 relative">
+    <main className="h-screen w-screen bg-telegram-bg text-telegram-text overflow-hidden selection:bg-telegram-primary/30 relative">
       <UpdateBanner
         available={available}
         version={version}
@@ -82,7 +80,6 @@ function AppContent() {
     </main>
   );
 }
-
 
 function App() {
   return (

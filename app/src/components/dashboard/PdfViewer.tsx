@@ -334,10 +334,10 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
   // --- Loading state ---
   if (loading) {
     return (
-      <div className="fixed inset-0 bg-black/90 flex items-center justify-center z-50">
-        <div className="text-white text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white mx-auto mb-4"></div>
-          <p>Loading PDF...</p>
+      <div className="fixed inset-0 bg-[#141416] flex items-center justify-center z-[150]">
+        <div className="text-zinc-200 text-center space-y-3">
+          <div className="w-8 h-8 border-2 border-telegram-primary border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs text-zinc-400">Loading PDF…</p>
         </div>
       </div>
     );
@@ -346,25 +346,25 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
   // --- Error state with corrupted PDF fallback ---
   if (error) {
     return (
-      <div className="fixed inset-0 bg-black/90 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-semibold text-red-600">PDF Loading Error</h2>
-            <button onClick={onClose} className="text-gray-500 hover:text-gray-700 p-1">
-              <X size={24} />
+      <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[150] p-4">
+        <div className="bg-telegram-surface border border-telegram-border rounded-xl p-5 max-w-sm w-full shadow-2xl space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-telegram-danger">PDF Loading Error</h2>
+            <button onClick={onClose} aria-label="Close PDF viewer" className="w-7 h-7 flex items-center justify-center rounded-md text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover">
+              <X size={16} />
             </button>
           </div>
-          <p className="text-gray-700 mb-4">{error}</p>
+          <p className="text-xs text-telegram-subtext">{error}</p>
           <div className="flex gap-2">
             <button
               onClick={downloadPdf}
-              className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 flex items-center gap-2"
+              className="btn-primary h-8 px-3 rounded-md text-xs font-medium flex items-center gap-1.5"
             >
-              <Download size={16} /> Download Instead
+              <Download size={14} /> Download Instead
             </button>
             <button
               onClick={onClose}
-              className="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700"
+              className="h-8 px-3 rounded-md bg-telegram-elevated hover:bg-telegram-hover border border-telegram-border text-xs font-medium text-telegram-text"
             >
               Close
             </button>
@@ -375,79 +375,82 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 bg-gray-900 z-50 flex flex-col">
+    <div className="fixed inset-0 bg-[#141416] z-[150] flex flex-col">
       {/* Header toolbar */}
-      <div className="bg-gray-800 text-white p-3 flex items-center justify-between z-10 shrink-0">
-        <div className="flex items-center space-x-4">
-          <h2 className="text-lg font-semibold truncate max-w-md">{fileName}</h2>
-          <span className="text-sm text-gray-300">
-            Page {currentPage} of {totalPages}
+      <div className="h-12 bg-[#1B1B1E] border-b border-[#2C2C32] text-[#F4F4F6] px-3.5 flex items-center justify-between gap-2 z-10 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <h2 className="text-sm font-semibold truncate max-w-[260px] sm:max-w-md">{fileName}</h2>
+          <span className="text-[11px] font-mono text-[#A1A1AA] shrink-0">
+            {currentPage} / {totalPages}
           </span>
         </div>
 
-        <div className="flex items-center space-x-1">
+        <div className="flex items-center gap-1 shrink-0">
           {/* Zoom controls */}
-          <button onClick={zoomOut} disabled={scale <= MIN_SCALE} className="p-2 hover:bg-gray-700 rounded disabled:opacity-50" title="Zoom Out (-)">
-            <ZoomOut size={18} />
+          <button onClick={zoomOut} disabled={scale <= MIN_SCALE} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md disabled:opacity-40" title="Zoom Out (-)" aria-label="Zoom out">
+            <ZoomOut size={16} />
           </button>
-          <span className="text-sm min-w-[55px] text-center">{Math.round(scale * 100)}%</span>
-          <button onClick={zoomIn} disabled={scale >= MAX_SCALE} className="p-2 hover:bg-gray-700 rounded disabled:opacity-50" title="Zoom In (+)">
-            <ZoomIn size={18} />
+          <span className="text-xs font-mono min-w-[46px] text-center text-[#A1A1AA]">{Math.round(scale * 100)}%</span>
+          <button onClick={zoomIn} disabled={scale >= MAX_SCALE} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md disabled:opacity-40" title="Zoom In (+)" aria-label="Zoom in">
+            <ZoomIn size={16} />
           </button>
 
-          <div className="w-px h-5 bg-gray-600 mx-1" />
+          <div className="w-px h-5 bg-[#2C2C32] mx-1" />
 
           {/* Fit modes */}
           <button
             onClick={setFitWidth}
-            className={`p-2 rounded ${zoomMode === 'fit-width' ? 'bg-gray-600' : 'hover:bg-gray-700'}`}
+            className={`w-8 h-8 flex items-center justify-center rounded-md ${zoomMode === 'fit-width' ? 'bg-[#3B82F6]/20 text-[#3B82F6]' : 'hover:bg-[#2F2F36]'}`}
             title="Fit Width (W)"
+            aria-label="Fit width"
           >
-            <AlignVerticalJustifyCenter size={18} />
+            <AlignVerticalJustifyCenter size={16} />
           </button>
           <button
             onClick={setFitPage}
-            className={`p-2 rounded ${zoomMode === 'fit-page' ? 'bg-gray-600' : 'hover:bg-gray-700'}`}
+            className={`w-8 h-8 flex items-center justify-center rounded-md ${zoomMode === 'fit-page' ? 'bg-[#3B82F6]/20 text-[#3B82F6]' : 'hover:bg-[#2F2F36]'}`}
             title="Fit Page (P)"
+            aria-label="Fit page"
           >
-            <AlignHorizontalJustifyCenter size={18} />
+            <AlignHorizontalJustifyCenter size={16} />
           </button>
 
-          <div className="w-px h-5 bg-gray-600 mx-1" />
+          <div className="w-px h-5 bg-[#2C2C32] mx-1" />
 
           {/* Rotation */}
-          <button onClick={rotateLeft} className="p-2 hover:bg-gray-700 rounded" title="Rotate Left">
-            <RotateCcw size={18} />
+          <button onClick={rotateLeft} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md" title="Rotate Left" aria-label="Rotate left">
+            <RotateCcw size={16} />
           </button>
-          <button onClick={rotateRight} className="p-2 hover:bg-gray-700 rounded" title="Rotate Right (R)">
-            <RotateCw size={18} />
+          <button onClick={rotateRight} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md" title="Rotate Right (R)" aria-label="Rotate right">
+            <RotateCw size={16} />
           </button>
 
-          <div className="w-px h-5 bg-gray-600 mx-1" />
+          <div className="w-px h-5 bg-[#2C2C32] mx-1" />
 
           {/* Navigation */}
-          <button onClick={previousPage} disabled={currentPage <= 1} className="p-2 hover:bg-gray-700 rounded disabled:opacity-50" title="Previous Page (← or A)">
-            <ChevronLeft size={18} />
+          <button onClick={previousPage} disabled={currentPage <= 1} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md disabled:opacity-40" title="Previous Page (← or A)" aria-label="Previous page">
+            <ChevronLeft size={16} />
           </button>
-          <button onClick={nextPage} disabled={currentPage >= totalPages} className="p-2 hover:bg-gray-700 rounded disabled:opacity-50" title="Next Page (→ or D)">
-            <ChevronRight size={18} />
+          <button onClick={nextPage} disabled={currentPage >= totalPages} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md disabled:opacity-40" title="Next Page (→ or D)" aria-label="Next page">
+            <ChevronRight size={16} />
           </button>
 
-          <div className="w-px h-5 bg-gray-600 mx-1" />
+          <div className="w-px h-5 bg-[#2C2C32] mx-1" />
 
           {/* Utility */}
           <button
             onClick={() => setShowThumbnails(!showThumbnails)}
-            className={`p-2 rounded ${showThumbnails ? 'bg-gray-600' : 'hover:bg-gray-700'}`}
+            className={`w-8 h-8 flex items-center justify-center rounded-md ${showThumbnails ? 'bg-[#3B82F6]/20 text-[#3B82F6]' : 'hover:bg-[#2F2F36]'}`}
             title="Toggle Thumbnails (T)"
+            aria-label="Toggle thumbnails"
           >
-            <Columns size={18} />
+            <Columns size={16} />
           </button>
-          <button onClick={downloadPdf} className="p-2 hover:bg-gray-700 rounded" title="Download PDF">
-            <Download size={18} />
+          <button onClick={downloadPdf} className="w-8 h-8 flex items-center justify-center hover:bg-[#2F2F36] rounded-md" title="Download PDF" aria-label="Download PDF">
+            <Download size={16} />
           </button>
-          <button onClick={onClose} className="p-2 hover:bg-red-600 rounded" title="Close (ESC)">
-            <X size={18} />
+          <button onClick={onClose} className="w-8 h-8 flex items-center justify-center hover:bg-[#EF4444] rounded-md" title="Close (ESC)" aria-label="Close PDF viewer">
+            <X size={16} />
           </button>
         </div>
       </div>
@@ -456,23 +459,23 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
       <div className="flex flex-1 overflow-hidden">
         {/* Thumbnail sidebar */}
         {showThumbnails && (
-          <div className="w-44 bg-gray-800 overflow-y-auto p-3 space-y-2 shrink-0 custom-scrollbar">
+          <div className="w-40 bg-[#1B1B1E] border-r border-[#2C2C32] overflow-y-auto p-2.5 space-y-2 shrink-0">
             {thumbnails.map((thumbnail, index) => (
               <button
                 key={index + 1}
                 onClick={() => setCurrentPage(index + 1)}
-                className={`w-full p-1 rounded hover:bg-gray-700 transition-colors ${
-                  currentPage === index + 1 ? 'bg-gray-600 ring-2 ring-blue-500' : ''
+                className={`w-full p-1 rounded-md hover:bg-[#2F2F36] transition-colors ${
+                  currentPage === index + 1 ? 'bg-[#27272C] ring-2 ring-[#3B82F6]' : ''
                 }`}
               >
                 {thumbnail ? (
-                  <img src={thumbnail} alt={`Page ${index + 1}`} className="w-full h-auto rounded" />
+                  <img src={thumbnail} alt={`Page ${index + 1}`} className="w-full h-auto rounded-sm" />
                 ) : (
-                  <div className="w-full aspect-[3/4] bg-gray-700 rounded flex items-center justify-center text-gray-400 text-xs">
+                  <div className="w-full aspect-[3/4] bg-[#27272C] rounded-sm flex items-center justify-center text-[#A1A1AA] text-xs font-mono">
                     {index + 1}
                   </div>
                 )}
-                <div className="text-xs text-center text-white mt-1">{index + 1}</div>
+                <div className="text-[11px] font-mono text-center text-[#A1A1AA] mt-1">{index + 1}</div>
               </button>
             ))}
           </div>
@@ -481,27 +484,27 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
         {/* PDF canvas container */}
         <div
           ref={containerRef}
-          className="flex-1 overflow-auto bg-gray-200 flex items-start justify-center p-5"
+          className="flex-1 overflow-auto bg-[#141416] flex items-start justify-center p-5"
         >
           <canvas
             ref={canvasRef}
-            className="shadow-lg"
+            className="shadow-2xl rounded-sm"
             style={{ maxWidth: '100%' }}
           />
         </div>
       </div>
 
       {/* Footer page navigation */}
-      <div className="bg-gray-800 text-white p-2 flex items-center justify-center space-x-4 shrink-0">
+      <div className="h-10 bg-[#1B1B1E] border-t border-[#2C2C32] text-[#F4F4F6] px-4 flex items-center justify-center gap-3 shrink-0">
         <button
           onClick={previousPage}
           disabled={currentPage <= 1}
-          className="px-3 py-1 bg-gray-700 rounded hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+          className="h-7 px-3 bg-[#27272C] border border-[#2C2C32] rounded-md hover:bg-[#2F2F36] disabled:opacity-40 disabled:cursor-not-allowed text-xs"
         >
           Previous
         </button>
 
-        <div className="flex items-center space-x-2 text-sm">
+        <div className="flex items-center gap-2 text-xs text-[#A1A1AA]">
           <span>Page</span>
           <input
             type="number"
@@ -510,7 +513,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
               const page = parseInt(e.target.value, 10);
               if (page >= 1 && page <= totalPages) setCurrentPage(page);
             }}
-            className="w-14 px-2 py-1 bg-gray-700 text-white rounded text-center"
+            className="w-12 h-7 px-1.5 bg-[#27272C] border border-[#2C2C32] text-[#F4F4F6] font-mono rounded-md text-center text-xs focus:outline-none focus:border-[#3B82F6]"
             min="1"
             max={totalPages}
           />
@@ -520,7 +523,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({ url, fileName, onClose }) => {
         <button
           onClick={nextPage}
           disabled={currentPage >= totalPages}
-          className="px-3 py-1 bg-gray-700 rounded hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+          className="h-7 px-3 bg-[#27272C] border border-[#2C2C32] rounded-md hover:bg-[#2F2F36] disabled:opacity-40 disabled:cursor-not-allowed text-xs"
         >
           Next
         </button>

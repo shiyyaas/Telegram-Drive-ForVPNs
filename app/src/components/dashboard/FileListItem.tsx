@@ -1,43 +1,63 @@
 import { useState, memo } from 'react';
-import { Folder, Eye, HardDrive, Plus } from 'lucide-react';
-import { TelegramFile } from '../../types';
+import { Folder, Eye, Download, Trash2 } from 'lucide-react';
+import { TelegramFile, getFileKey } from '../../types';
 import { FileTypeIcon } from '../FileTypeIcon';
 
 interface FileListItemProps {
     file: TelegramFile;
     isSelected: boolean;
-    onFileClick: (e: React.MouseEvent, id: number) => void;
+    onFileClick: (e: React.MouseEvent, file: TelegramFile) => void;
     handleContextMenu: (e: React.MouseEvent, file: TelegramFile) => void;
-    onDragStart?: (fileId: number) => void;
+    onDragStart?: (file: TelegramFile) => void;
     onDragEnd?: () => void;
     onDrop?: (e: React.DragEvent, folderId: number) => void;
     onPreview: (file: TelegramFile) => void;
-    onDownload: (id: number, name: string) => void;
-    onDelete: (id: number) => void;
+    onDownload: (file: TelegramFile) => void;
+    onDelete: (file: TelegramFile) => void;
 }
 
-// Memoized to prevent re-rendering every list item when selection array changes or parent updates
+function formatShortDate(raw?: string): string {
+    if (!raw) return '—';
+    const num = Number(raw);
+    const d = !Number.isNaN(num) && num > 1_000_000_000 ? new Date(num * 1000) : new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw;
+    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 export const FileListItem = memo(function FileListItem({
-    file, isSelected, onFileClick, handleContextMenu,
-    onDragStart, onDragEnd, onDrop,
-    onPreview, onDownload, onDelete
+    file,
+    isSelected,
+    onFileClick,
+    handleContextMenu,
+    onDragStart,
+    onDragEnd,
+    onDrop,
+    onPreview,
+    onDownload,
+    onDelete,
 }: FileListItemProps) {
     const [isDragOver, setIsDragOver] = useState(false);
     const isFolder = file.type === 'folder';
+    const fileKey = getFileKey(file);
+    const extLabel = (file.file_ext || file.name.split('.').pop() || '—').toUpperCase();
 
     return (
         <div
-            onClick={(e) => onFileClick(e, file.id)}
+            data-file-key={fileKey}
+            onClick={(e) => onFileClick(e, file)}
+            onDoubleClick={(e) => {
+                e.stopPropagation();
+                onPreview(file);
+            }}
             onContextMenu={(e) => handleContextMenu(e, file)}
-            draggable
+            draggable={!isFolder}
             onDragStart={(e) => {
-                if (onDragStart) onDragStart(file.id);
-                e.dataTransfer.setData("application/x-telegram-file-id", file.id.toString());
+                onDragStart?.(file);
+                e.dataTransfer.setData('application/x-telegram-file-id', file.id.toString());
+                e.dataTransfer.setData('application/x-telegram-file-key', fileKey);
                 e.dataTransfer.effectAllowed = 'move';
             }}
-            onDragEnd={() => {
-                if (onDragEnd) onDragEnd();
-            }}
+            onDragEnd={() => onDragEnd?.()}
             onDragOver={(e) => {
                 if (isFolder) {
                     e.preventDefault();
@@ -60,49 +80,75 @@ export const FileListItem = memo(function FileListItem({
                     onDrop(e, file.id);
                 }
             }}
-            className={`group grid grid-cols-[2rem_2fr_6rem_8rem] gap-4 items-center px-4 py-3 rounded-lg cursor-pointer border border-transparent transition-all hover:bg-telegram-hover 
-                ${isSelected ? 'bg-telegram-primary/10 border-telegram-primary/20' : ''}
-                ${isDragOver ? 'ring-2 ring-telegram-primary bg-telegram-primary/20' : ''}
-            `}
+            className={`group h-[40px] grid grid-cols-[28px_minmax(0,1fr)_64px_84px_112px] gap-3 items-center px-3 rounded-md cursor-pointer border transition-colors ${
+                isSelected
+                    ? 'bg-telegram-primary-soft border-telegram-primary/50'
+                    : isDragOver
+                        ? 'bg-telegram-primary-soft border-telegram-primary ring-1 ring-telegram-primary'
+                        : 'border-transparent hover:bg-telegram-hover'
+            }`}
         >
             <div className="flex justify-center">
-                {isFolder ? <Folder className="w-5 h-5 text-telegram-primary" /> : <FileTypeIcon filename={file.name} className="w-5 h-5" />}
+                {isFolder ? (
+                    <Folder className="w-4 h-4 text-telegram-primary" />
+                ) : (
+                    <FileTypeIcon filename={file.name} className="w-4 h-4" />
+                )}
             </div>
-            <div className="truncate text-sm text-telegram-text font-medium relative pr-8">
-                {file.name}
-                {/* List Actions */}
-                <div className="absolute right-0 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center bg-telegram-surface border border-telegram-border shadow-lg rounded px-1">
+
+            <div className="min-w-0 flex items-center justify-between gap-2">
+                <span className="truncate text-[13px] text-telegram-text font-medium" title={file.name}>
+                    {file.name}
+                </span>
+                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 shrink-0 bg-telegram-elevated border border-telegram-border rounded px-1 py-0.5">
                     <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); onPreview(file) }}
-                        className="p-1 hover:text-telegram-text text-telegram-subtext rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-telegram-primary"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onPreview(file);
+                        }}
+                        className="w-6 h-6 flex items-center justify-center text-telegram-subtext hover:text-telegram-text rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-telegram-focus"
                         title="Preview"
                         aria-label={`Preview ${file.name}`}
                     >
-                        <Eye className="w-4 h-4" />
+                        <Eye className="w-3.5 h-3.5" />
                     </button>
                     <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); onDownload(file.id, file.name) }}
-                        className="p-1 hover:text-telegram-text text-telegram-subtext rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-telegram-primary"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onDownload(file);
+                        }}
+                        className="w-6 h-6 flex items-center justify-center text-telegram-subtext hover:text-telegram-success rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-telegram-focus"
                         title="Download"
                         aria-label={`Download ${file.name}`}
                     >
-                        <HardDrive className="w-4 h-4" />
+                        <Download className="w-3.5 h-3.5" />
                     </button>
                     <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); onDelete(file.id) }}
-                        className="p-1 hover:text-red-400 text-telegram-subtext rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-400"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onDelete(file);
+                        }}
+                        className="w-6 h-6 flex items-center justify-center text-telegram-subtext hover:text-telegram-danger rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-telegram-danger"
                         title="Delete"
                         aria-label={`Delete ${file.name}`}
                     >
-                        <Plus className="w-4 h-4 rotate-45" />
+                        <Trash2 className="w-3.5 h-3.5" />
                     </button>
                 </div>
             </div>
-            <div className="text-right text-xs text-telegram-subtext truncate">{file.sizeStr}</div>
-            <div className="text-right text-xs text-telegram-subtext font-mono opacity-50 truncate">{file.created_at || '-'}</div>
+
+            <div className="text-right text-[11px] font-mono text-telegram-muted truncate">
+                {extLabel}
+            </div>
+            <div className="text-right text-[11px] font-mono text-telegram-subtext truncate">
+                {file.sizeStr}
+            </div>
+            <div className="text-right text-[11px] text-telegram-muted truncate">
+                {formatShortDate(file.created_at)}
+            </div>
         </div>
     );
 });

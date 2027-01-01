@@ -1,108 +1,182 @@
 import { memo } from 'react';
-import { HardDrive, LayoutGrid, Sun, Moon, Search, X } from 'lucide-react';
-import { useTheme } from '../../context/ThemeContext';
+import {
+    Upload, Download, Search, X, PanelRight, FolderInput, Trash2, Menu
+} from 'lucide-react';
 
 interface TopBarProps {
     currentFolderName: string;
-    selectedIds: number[];
+    loadedCount: number;
+    isLoadingMore: boolean;
+    selectedCount: number;
     onShowMoveModal: () => void;
     onBulkDownload: () => void;
     onBulkDelete: () => void;
+    onClearSelection: () => void;
     onDownloadFolder: () => void;
-    viewMode: 'grid' | 'list';
-    setViewMode: (mode: 'grid' | 'list') => void;
+    onUploadClick: () => void;
     searchTerm: string;
     onSearchChange: (term: string) => void;
+    isGlobalSearch: boolean;
+    isSearching: boolean;
+    inspectorOpen: boolean;
+    onToggleInspector: () => void;
+    onOpenMobileSidebar?: () => void;
 }
 
-// Memoized to prevent unnecessary re-renders of the top bar header and action buttons
-// during frequent polling updates (e.g. 5-second bandwidth stats queries) or queue mutations.
 export const TopBar = memo(function TopBar({
-    currentFolderName, selectedIds, onShowMoveModal, onBulkDownload, onBulkDelete,
-    onDownloadFolder, viewMode, setViewMode, searchTerm, onSearchChange
+    currentFolderName,
+    loadedCount,
+    isLoadingMore,
+    selectedCount,
+    onShowMoveModal,
+    onBulkDownload,
+    onBulkDelete,
+    onClearSelection,
+    onDownloadFolder,
+    onUploadClick,
+    searchTerm,
+    onSearchChange,
+    isGlobalSearch,
+    isSearching,
+    inspectorOpen,
+    onToggleInspector,
+    onOpenMobileSidebar,
 }: TopBarProps) {
-    const { theme, toggleTheme } = useTheme();
-
     return (
-        <header className="h-14 border-b border-telegram-border flex items-center px-4 justify-between bg-telegram-surface/80 backdrop-blur-md sticky top-0 z-10" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-4">
-                <div className="flex items-center text-sm breadcrumbs text-telegram-subtext select-none">
-                    <span className="hover:text-telegram-text cursor-pointer transition-colors">Start</span>
-                    <span className="mx-2">/</span>
-                    <span className="text-telegram-text font-medium">{currentFolderName}</span>
-                </div>
+        <header
+            className="h-12 border-b border-telegram-border flex items-center px-3.5 gap-3 justify-between bg-telegram-surface shrink-0"
+            onClick={(e) => e.stopPropagation()}
+        >
+            {/* Left: Location Breadcrumb */}
+            <div className="flex items-center gap-2 min-w-0 shrink-0">
+                {onOpenMobileSidebar && (
+                    <button
+                        type="button"
+                        onClick={onOpenMobileSidebar}
+                        aria-label="Open navigation"
+                        className="md:hidden w-8 h-8 flex items-center justify-center rounded-md text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                    >
+                        <Menu className="w-4 h-4" />
+                    </button>
+                )}
+                <h1 className="text-[14px] font-semibold text-telegram-text truncate max-w-[180px] sm:max-w-[240px]" title={currentFolderName}>
+                    {isGlobalSearch ? 'Global Search' : currentFolderName}
+                </h1>
+                <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-telegram-elevated border border-telegram-border text-[11px] font-mono text-telegram-subtext">
+                    {loadedCount}{isLoadingMore ? '+' : ''}
+                </span>
             </div>
 
-            <div className="flex-1 max-w-md mx-4 relative flex items-center">
-                <Search className="w-4 h-4 text-telegram-subtext absolute left-3 pointer-events-none" />
+            {/* Center: Search */}
+            <div className="flex-1 max-w-md relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-telegram-subtext absolute left-2.5 pointer-events-none" />
                 <input
                     type="text"
-                    placeholder="Search files..."
+                    placeholder="Search files…"
                     aria-label="Search files"
-                    className="w-full bg-telegram-hover border border-telegram-border rounded-lg pl-9 pr-8 py-1.5 text-sm text-telegram-text placeholder:text-telegram-subtext focus:outline-none focus:ring-2 focus:ring-telegram-primary/50 focus:border-telegram-primary/50 transition-colors"
+                    className="w-full h-8 bg-telegram-elevated border border-telegram-border rounded-md pl-8 pr-20 text-[13px] text-telegram-text placeholder:text-telegram-muted focus:outline-none focus:border-telegram-focus transition-colors"
                     value={searchTerm}
                     onChange={(e) => onSearchChange(e.target.value)}
                 />
                 {searchTerm && (
-                    <button
-                        type="button"
-                        onClick={() => onSearchChange('')}
-                        aria-label="Clear search"
-                        className="absolute right-2.5 p-0.5 rounded text-telegram-subtext hover:text-telegram-text hover:bg-telegram-surface transition-colors focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none"
-                    >
-                        <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="absolute right-1.5 flex items-center gap-1">
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-telegram-surface border border-telegram-border text-telegram-subtext">
+                            {isSearching ? '…' : isGlobalSearch ? 'Global' : 'Local'}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => onSearchChange('')}
+                            aria-label="Clear search"
+                            className="w-6 h-6 flex items-center justify-center rounded text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                        >
+                            <X className="w-3.5 h-3.5" />
+                        </button>
+                    </div>
                 )}
             </div>
 
-            <div className="flex items-center gap-2">
-                {selectedIds.length > 0 && (
-                    <div className="flex items-center gap-2 mr-4 animate-in fade-in slide-in-from-top-2">
-                        <span className="text-xs text-telegram-subtext mr-2">{selectedIds.length} Selected</span>
-                        <button onClick={onShowMoveModal} className="px-3 py-1.5 bg-telegram-primary/20 hover:bg-telegram-primary/30 text-telegram-primary rounded-md text-xs transition font-medium focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none">Move to...</button>
-                        <button onClick={onBulkDownload} className="px-3 py-1.5 bg-telegram-hover hover:bg-telegram-border rounded-md text-xs text-telegram-text transition focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none">Download Selected</button>
-                        <button onClick={onBulkDelete} className="px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-md text-xs transition focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:outline-none">Delete</button>
+            {/* Right: Selection Actions + Primary Actions */}
+            <div className="flex items-center gap-1.5 shrink-0">
+                {selectedCount > 0 && (
+                    <div className="hidden xl:flex items-center gap-1 mr-1 px-2 py-1 rounded-md bg-telegram-elevated border border-telegram-border">
+                        <span className="text-[11px] font-medium text-telegram-text px-1">
+                            {selectedCount} selected
+                        </span>
+                        <button
+                            type="button"
+                            onClick={onShowMoveModal}
+                            title="Move selected"
+                            aria-label="Move selected files"
+                            className="h-6 px-2 rounded text-[11px] font-medium text-telegram-primary hover:bg-telegram-primary-soft flex items-center gap-1 transition-colors"
+                        >
+                            <FolderInput className="w-3 h-3" />
+                            Move
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onBulkDownload}
+                            title="Download selected"
+                            aria-label="Download selected files"
+                            className="h-6 px-2 rounded text-[11px] font-medium text-telegram-text hover:bg-telegram-hover flex items-center gap-1 transition-colors"
+                        >
+                            <Download className="w-3 h-3" />
+                            Save
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onBulkDelete}
+                            title="Delete selected"
+                            aria-label="Delete selected files"
+                            className="h-6 px-2 rounded text-[11px] font-medium text-telegram-danger hover:bg-telegram-danger/10 flex items-center gap-1 transition-colors"
+                        >
+                            <Trash2 className="w-3 h-3" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onClearSelection}
+                            title="Clear selection"
+                            aria-label="Clear selection"
+                            className="w-6 h-6 flex items-center justify-center rounded text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover"
+                        >
+                            <X className="w-3 h-3" />
+                        </button>
                     </div>
                 )}
 
                 <button
+                    type="button"
+                    onClick={onUploadClick}
+                    className="btn-primary h-8 px-3 rounded-md text-xs font-medium flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload</span>
+                </button>
+
+                <button
+                    type="button"
                     onClick={onDownloadFolder}
-                    className="p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext hover:text-telegram-text transition group relative focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none"
-                    title="Download Folder"
-                    aria-label="Download current folder"
+                    className="w-8 h-8 flex items-center justify-center rounded-md text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                    title="Download all loaded files in folder"
+                    aria-label="Download all loaded files in folder"
                 >
-                    <HardDrive className="w-5 h-5" />
-                    <span className="absolute -bottom-8 left-1/2 -translate-x-1/2 text-[10px] bg-telegram-surface border border-telegram-border px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50 shadow-lg">
-                        Download All
-                    </span>
+                    <Download className="w-4 h-4" />
                 </button>
 
                 <button
-                    onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
-                    className="p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext hover:text-telegram-text transition relative group focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none"
-                    title="Toggle Layout"
-                    aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
+                    type="button"
+                    onClick={onToggleInspector}
+                    aria-pressed={inspectorOpen}
+                    aria-label={inspectorOpen ? 'Hide inspector' : 'Show inspector'}
+                    title={inspectorOpen ? 'Hide inspector' : 'Show inspector'}
+                    className={`w-8 h-8 flex items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus ${
+                        inspectorOpen
+                            ? 'bg-telegram-primary-soft text-telegram-primary'
+                            : 'text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover'
+                    }`}
                 >
-                    <LayoutGrid className="w-5 h-5" />
-                    <span className="absolute -bottom-8 left-1/2 -translate-x-1/2 text-[10px] bg-telegram-surface border border-telegram-border px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50 shadow-lg">
-                        {viewMode === 'grid' ? 'Switch to List' : 'Switch to Grid'}
-                    </span>
-                </button>
-
-                <div className="w-px h-6 bg-telegram-border mx-1"></div>
-
-                <button
-                    onClick={toggleTheme}
-                    className="p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext hover:text-telegram-text transition relative group focus-visible:ring-2 focus-visible:ring-telegram-primary focus-visible:outline-none"
-                    title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                    aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                >
-                    {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-                    <span className="absolute -bottom-8 left-1/2 -translate-x-1/2 text-[10px] bg-telegram-surface border border-telegram-border px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50 shadow-lg">
-                        {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-                    </span>
+                    <PanelRight className="w-4 h-4" />
                 </button>
             </div>
         </header>
-    )
+    );
 });

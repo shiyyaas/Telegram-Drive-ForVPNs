@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, X, RefreshCw, Sparkles } from 'lucide-react';
+import { Download, X, RefreshCw } from 'lucide-react';
 
 interface UpdateBannerProps {
     available: boolean;
@@ -16,59 +16,50 @@ export function UpdateBanner({
     downloading,
     progress,
     onUpdate,
-    onDismiss
+    onDismiss,
 }: UpdateBannerProps) {
     return (
         <AnimatePresence>
             {available && (
                 <motion.div
-                    initial={{ opacity: 0, y: -50 }}
+                    initial={{ opacity: 0, y: -36 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -50 }}
-                    className="fixed top-0 left-0 right-0 z-50 p-3 bg-gradient-to-r from-telegram-primary/90 via-blue-500/90 to-purple-500/90 backdrop-blur-sm shadow-lg"
+                    exit={{ opacity: 0, y: -36 }}
+                    className="fixed top-0 left-0 right-0 z-[160] h-9 px-4 bg-telegram-primary-btn text-white flex items-center justify-center gap-3 text-xs shadow-md"
                 >
-                    <div className="flex items-center justify-center gap-4 max-w-screen-lg mx-auto">
-                        <Sparkles className="w-5 h-5 text-yellow-300 animate-pulse" />
+                    <span className="font-medium">
+                        {downloading
+                            ? `Downloading update… ${progress}%`
+                            : `Update ${version} is available`}
+                    </span>
 
-                        <span className="text-white font-medium">
-                            {downloading ? (
-                                <>Downloading update... {progress}%</>
-                            ) : (
-                                <>A new version ({version}) is available!</>
-                            )}
-                        </span>
-
-                        {downloading ? (
-                            <div className="flex items-center gap-2">
-                                <RefreshCw className="w-4 h-4 text-white animate-spin" />
-                                <div className="w-32 h-2 bg-white/30 rounded-full overflow-hidden">
-                                    <motion.div
-                                        className="h-full bg-white rounded-full"
-                                        initial={{ width: 0 }}
-                                        animate={{ width: `${progress}%` }}
-                                    />
-                                </div>
+                    {downloading ? (
+                        <div className="flex items-center gap-2">
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <div className="w-24 h-1.5 bg-white/30 rounded-full overflow-hidden">
+                                <div className="h-full bg-white rounded-full" style={{ width: `${progress}%` }} />
                             </div>
-                        ) : (
+                        </div>
+                    ) : (
+                        <>
                             <button
+                                type="button"
                                 onClick={onUpdate}
-                                className="flex items-center gap-2 px-4 py-1.5 bg-white text-telegram-primary font-semibold rounded-full hover:bg-white/90 transition-colors shadow-md"
+                                className="h-6 px-2.5 rounded bg-white text-telegram-primary-btn font-semibold text-[11px] flex items-center gap-1 hover:bg-zinc-100 transition-colors"
                             >
-                                <Download className="w-4 h-4" />
-                                Update Now
+                                <Download className="w-3 h-3" />
+                                Install
                             </button>
-                        )}
-
-                        {!downloading && (
                             <button
+                                type="button"
                                 onClick={onDismiss}
-                                className="p-1 text-white/70 hover:text-white transition-colors"
-                                title="Dismiss"
+                                aria-label="Dismiss update banner"
+                                className="w-6 h-6 rounded hover:bg-white/15 flex items-center justify-center transition-colors"
                             >
-                                <X className="w-4 h-4" />
+                                <X className="w-3.5 h-3.5" />
                             </button>
-                        )}
-                    </div>
+                        </>
+                    )}
                 </motion.div>
             )}
         </AnimatePresence>
