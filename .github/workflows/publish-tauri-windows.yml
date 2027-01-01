@@ -1,0 +1,83 @@
+name: Publish verified Tauri desktop release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release/tauri-windows.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Verify build and source lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' release/tauri-windows.json)
+          sha=$(jq -er '.build_commit' release/tauri-windows.json)
+          target=$(jq -er '.release_commit' release/tauri-windows.json)
+          run=$(jq -er '.workflow_run_id' release/tauri-windows.json)
+          artifact=$(jq -er '.artifact_id' release/tauri-windows.json)
+          name=$(jq -er '.artifact_name' release/tauri-windows.json)
+          digest=$(jq -er '.artifact_digest' release/tauri-windows.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$target" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ && "$artifact" =~ ^[0-9]+$ ]]
+          git merge-base --is-ancestor "$sha" "$target"
+          git merge-base --is-ancestor "$target" HEAD
+          [[ "$(git diff --name-only "$sha" "$target")" == 'desktop/src-tauri/Cargo.lock' ]]
+          [[ "$(git show "$sha:desktop/src-tauri/tauri.conf.json" | jq -er '.version')" == "$version" ]]
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GH_REPO" '.conclusion == "success" and .status == "completed" and .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .path == ".github/workflows/tauri-desktop.yml"'
+          gh api "repos/$GH_REPO/actions/artifacts/$artifact" | jq -e --argjson run "$run" --arg sha "$sha" --arg name "$name" --arg digest "$digest" '.expired == false and .name == $name and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha'
+          gh run download "$run" --name Tauri-Cargo-lock --dir verified-lock
+          git show "$target:desktop/src-tauri/Cargo.lock" > /tmp/target-Cargo.lock
+          cmp verified-lock/Cargo.lock /tmp/target-Cargo.lock
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "SOURCE_COMMIT=$target" >> "$GITHUB_ENV"
+          echo "BUILD_RUN=$run" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=$name" >> "$GITHUB_ENV"
+      - name: Verify and prepare actual installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir downloaded release-assets
+          gh run download "$BUILD_RUN" --name "$ARTIFACT_NAME" --dir downloaded
+          cd downloaded
+          [[ "$(find . -maxdepth 1 -type f | wc -l)" == 2 && -s SHA256SUMS.txt ]]
+          mapfile -d '' -t installers < <(find . -maxdepth 1 -type f -name '*.exe' -printf '%f\0')
+          [[ "${#installers[@]}" == 1 ]]
+          installer="${installers[0]}"
+          [[ -s "$installer" ]]
+          [[ "$(tr -d '\r' < SHA256SUMS.txt)" == "$(sha256sum -- "$installer")" ]]
+          dest="TelegramDrive-$VERSION-windows-x64-setup.exe"
+          cp -- "$installer" "../release-assets/$dest"
+          cd ../release-assets
+          sha256sum -- "$dest" > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Publish full GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          [[ -z "$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")" ]]
+          gh release create "$tag" --target "$SOURCE_COMMIT" \
+            --title "Telegram Drive v$VERSION (Native Windows)" \
+            --notes-file release/tauri-windows-notes.md --latest \
+            "release-assets/TelegramDrive-$VERSION-windows-x64-setup.exe" \
+            release-assets/SHA256SUMS.txt

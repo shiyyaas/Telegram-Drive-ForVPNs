@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.9] - 2027-01-01
+
+- Native Tauri 2 Windows desktop window with automatic local backend lifecycle, native file selection, drag-and-drop and tray controls.
+- Per-user NSIS installer, separate WebView2 user profile and unchanged Telegram data directory.
+- GitHub Actions installation, WebView startup, loopback and shutdown checks passed. Real Telegram operations still require manual acceptance testing.
+
+
 ## [Unreleased]
 
 ### Features
