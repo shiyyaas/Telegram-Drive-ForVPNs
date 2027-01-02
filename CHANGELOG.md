@@ -7,7 +7,7 @@
 - GitHub Actions installation, WebView startup, loopback and shutdown checks passed. Real Telegram operations still require manual acceptance testing.
 
 
-## [Unreleased]
+## [1.2.0] - 2027-01-02
 
 ### Features
 
@@ -18,6 +18,10 @@
 
 ### Bug Fixes
 
+- Guarded drag-and-drop source and destination, filtered global results to verified Drive folders and Saved Messages, and rejected ambiguous source peers.
+- Cancel queued transfers only; active server-side transfers finish and report their actual result.
+- Thumbnail cache now has bounded bytes and dimensions, independent subscribers, cancellation and generation isolation on sign-out.
+- Scoped keyboard shortcuts, added range selection and keyboard-resizable panels.
 - **Composite File Identity & Source Targeting** - Keyed files and selection by `folder_id + id` instead of message ID alone so duplicate message IDs from different Telegram chats remain distinct, and grouped move/delete/download/preview operations by each file's true source folder.
 - **Stale Global Search Protection** - Added sequence tracking to cancel out-of-order global search responses and clearly labeled the 50-result cross-chat search scope.
 - **Thumbnail Caching & Concurrency** - Added an LRU in-memory thumbnail cache (128 entries, cleared on logout) with request deduplication, `AbortSignal` cancellation, and a concurrency limit of 4 fetches to reduce VPN traffic.

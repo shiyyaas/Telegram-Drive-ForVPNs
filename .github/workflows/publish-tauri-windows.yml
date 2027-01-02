@@ -37,7 +37,8 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$target" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ && "$artifact" =~ ^[0-9]+$ ]]
           git merge-base --is-ancestor "$sha" "$target"
           git merge-base --is-ancestor "$target" HEAD
-          [[ "$(git diff --name-only "$sha" "$target")" == 'desktop/src-tauri/Cargo.lock' ]]
+          changed="$(git diff --name-only "$sha" "$target")"
+          [[ -z "$changed" || "$changed" == 'desktop/src-tauri/Cargo.lock' ]]
           [[ "$(git show "$sha:desktop/src-tauri/tauri.conf.json" | jq -er '.version')" == "$version" ]]
           gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GH_REPO" '.conclusion == "success" and .status == "completed" and .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .path == ".github/workflows/tauri-desktop.yml"'
           gh api "repos/$GH_REPO/actions/artifacts/$artifact" | jq -e --argjson run "$run" --arg sha "$sha" --arg name "$name" --arg digest "$digest" '.expired == false and .name == $name and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha'

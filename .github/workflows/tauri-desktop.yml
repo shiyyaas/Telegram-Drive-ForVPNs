@@ -30,6 +30,9 @@ jobs:
       - name: Install frontend dependencies
         working-directory: app
         run: pnpm install --frozen-lockfile
+      - name: Frontend safety regression tests
+        working-directory: app
+        run: pnpm test
       - name: Build React
         working-directory: app
         run: pnpm build

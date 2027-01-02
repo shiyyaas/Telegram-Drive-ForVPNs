@@ -10,7 +10,7 @@ pub async fn resolve_peer(client: &Client, folder_id: Option<i64>, state: &Teleg
             let cache = state.peer_cache.lock().await;
             if let Some(cached_peer) = cache.get(&fid) {
                 log::debug!("Peer cache HIT for folder {}", fid);
-                return Ok(cached_peer.clone());
+                if matches!(cached_peer, Peer::Channel(_)) { return Ok(cached_peer.clone()); }
             }
         }
 
@@ -20,7 +20,7 @@ pub async fn resolve_peer(client: &Client, folder_id: Option<i64>, state: &Teleg
         while let Some(dialog) = dialogs.next().await.map_err(|e| e.to_string())? {
             let peer_id = match &dialog.peer {
                 Peer::Channel(c) => Some(c.raw.id),
-                Peer::User(u) => Some(u.raw.id()),
+                Peer::User(_) => None,
                 _ => None,
             };
 
@@ -59,7 +59,7 @@ pub async fn ensure_cache_warm(client: &Client, state: &TelegramState) {
     while let Ok(Some(dialog)) = dialogs.next().await {
         let peer_id = match &dialog.peer {
             Peer::Channel(c) => Some(c.raw.id),
-            Peer::User(u) => Some(u.raw.id()),
+            Peer::User(_) => None,
             _ => None,
         };
         if let Some(id) = peer_id {

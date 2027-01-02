@@ -505,7 +505,7 @@ export const FileExplorer = memo(function FileExplorer({
             {isGlobalSearch && (
                 <div className="px-4 py-1.5 bg-telegram-elevated/70 border-b border-telegram-border flex items-center justify-between gap-2 text-[11px] text-telegram-subtext shrink-0">
                     <span>
-                        Global Telegram document search for <strong className="text-telegram-text">"{searchTerm}"</strong> (up to 50 results across all chats)
+                        Drive documents matching <strong className="text-telegram-text">"{searchTerm}"</strong> (filtered from up to 50 Telegram results)
                     </span>
                     <button
                         type="button"
@@ -520,6 +520,9 @@ export const FileExplorer = memo(function FileExplorer({
             {/* Main Scroll Viewport */}
             <div
                 ref={parentRef}
+                tabIndex={0}
+                data-gallery-viewport="true"
+                aria-label="File gallery"
                 onScroll={handleScroll}
                 className="flex-1 p-4 overflow-y-auto overflow-x-hidden min-h-0"
                 onClick={(e) => {

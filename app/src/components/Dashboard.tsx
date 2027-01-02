@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 import {
     TelegramFile, GalleryLayout, SortField, SortDirection,
-    getFileKey, resolveFileFolderId
+    getFileKey, resolveFileFolderId, isVerifiedDriveSource, cancelQueuedTransfers
 } from '../types';
 import { COMMON_EXTENSION_SETS } from '../utils/fileExtensions';
 
@@ -182,11 +182,13 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const error = isGlobalSearch ? searchError : (filesError ?? null);
 
     const displayedFiles = useMemo<TelegramFile[]>(() => {
-        if (isGlobalSearch) return searchResults;
+        if (isGlobalSearch) return isSearching ? [] : searchResults.filter(f => isVerifiedDriveSource(f, folders, null));
         const trimmed = searchTerm.trim().toLowerCase();
         if (!trimmed) return allFiles;
         return allFiles.filter((f) => f.name.toLowerCase().includes(trimmed));
-    }, [isGlobalSearch, searchTerm, searchResults, allFiles]);
+    }, [isGlobalSearch, searchTerm, searchResults, allFiles, folders, isSearching]);
+
+    const displayedFileKeys = useMemo(() => new Set(displayedFiles.map(getFileKey)), [displayedFiles]);
 
     const { data: bandwidth } = useQuery({
         queryKey: ['bandwidth'],
@@ -204,9 +206,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const { downloadQueue, clearFinished: clearDownloads, cancelAll: cancelAllDownloads } = useFileDownload(store);
 
     const handleCancelAllUploads = useCallback(() => {
-        setUploadQueue((q) => q.map((i) =>
-            i.status === 'pending' || i.status === 'uploading' ? { ...i, status: 'error' as const, error: 'Cancelled' } : i
-        ));
+        setUploadQueue(cancelQueuedTransfers);
     }, [setUploadQueue]);
 
     const selectedFiles = useMemo(() => {
@@ -244,6 +244,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         searchAbortRef.current = controller;
         const seq = ++searchSeqRef.current;
         setIsSearching(true);
+        setSearchResults([]);
+        setSelectedKeys([]);
         setSearchError(null);
         const timer = setTimeout(async () => {
             try {
@@ -292,9 +294,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     }, []);
 
     const handleSelectAll = useCallback(() => {
-        const list = orderedFiles.length > 0 ? orderedFiles : displayedFiles;
+        const list = orderedFiles.filter(file => displayedFileKeys.has(getFileKey(file)));
         setSelectedKeys(list.map(getFileKey));
-    }, [orderedFiles, displayedFiles]);
+    }, [orderedFiles, displayedFileKeys]);
 
     const handleKeyboardDelete = useCallback(() => {
         if (selectedKeys.length > 0) handleBulkDelete();
@@ -346,7 +348,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     }, [selectedFiles, setActiveFolderId, handlePreview]);
 
     const moveSelection = useCallback((delta: number) => {
-        const list = orderedFiles.length > 0 ? orderedFiles : displayedFiles;
+        const list = orderedFiles.filter(file => displayedFileKeys.has(getFileKey(file)));
         if (list.length === 0) return;
         if (selectedKeys.length === 0) {
             setSelectedKeys([getFileKey(list[0])]);
@@ -356,7 +358,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         const idx = list.findIndex((f) => getFileKey(f) === currentKey);
         const nextIdx = idx === -1 ? 0 : Math.min(list.length - 1, Math.max(0, idx + delta));
         setSelectedKeys([getFileKey(list[nextIdx])]);
-    }, [orderedFiles, displayedFiles, selectedKeys]);
+    }, [orderedFiles, displayedFileKeys, selectedKeys]);
 
     useKeyboardShortcuts({
         onSelectAll: handleSelectAll,
@@ -375,12 +377,19 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const handleFileClick = useCallback((e: React.MouseEvent, file: TelegramFile) => {
         e.stopPropagation();
         const key = getFileKey(file);
-        if (e.metaKey || e.ctrlKey) {
+        e.currentTarget.closest<HTMLElement>('[data-gallery-viewport]')?.focus({ preventScroll: true });
+        if (e.shiftKey) {
+            setSelectedKeys(keys => {
+                const start = orderedFiles.findIndex(f => getFileKey(f) === keys[keys.length - 1]);
+                const end = orderedFiles.findIndex(f => getFileKey(f) === key);
+                return start < 0 || end < 0 ? [key] : orderedFiles.slice(Math.min(start, end), Math.max(start, end) + 1).map(getFileKey);
+            });
+        } else if (e.metaKey || e.ctrlKey) {
             setSelectedKeys((keys) => keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
         } else {
             setSelectedKeys([key]);
         }
-    }, []);
+    }, [orderedFiles]);
 
     const handleToggleSelection = useCallback((file: TelegramFile) => {
         const key = getFileKey(file);
@@ -402,8 +411,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         e.stopPropagation();
 
         const dragged = internalDragRef.current;
-        const dataKey = e.dataTransfer.getData('application/x-telegram-file-key');
-        const activeKey = dragged ? getFileKey(dragged) : dataKey;
+        if (!dragged || isSearching || (targetFolderId !== null && !folders.some(f => f.id === targetFolderId))) return;
+        const activeKey = getFileKey(dragged);
 
         const keysToMove = activeKey && selectedKeys.includes(activeKey)
             ? selectedKeys
@@ -415,7 +424,11 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
         const keySet = new Set(keysToMove);
         const filesToMove = displayedFiles.filter((f) => keySet.has(getFileKey(f)));
-        if (filesToMove.length === 0 && dragged) filesToMove.push(dragged);
+        if (filesToMove.length !== keysToMove.length || filesToMove.some(f => !isVerifiedDriveSource(f, folders, activeFolderId))) {
+            toast.error('Only files from verified Drive folders can be moved.');
+            setInternalDragFile(null);
+            return;
+        }
 
         const grouped = new Map<number | null, number[]>();
         for (const f of filesToMove) {
@@ -442,7 +455,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         } finally {
             setInternalDragFile(null);
         }
-    }, [activeFolderId, displayedFiles, selectedKeys, refetch, setInternalDragFile]);
+    }, [activeFolderId, displayedFiles, selectedKeys, refetch, setInternalDragFile, folders, isSearching]);
 
     const currentFolderName = activeFolderId === null
         ? 'Saved Messages'
@@ -490,6 +503,16 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                             role="separator"
                             aria-orientation="vertical"
                             aria-label="Resize sidebar"
+                            tabIndex={0}
+                            aria-valuemin={180}
+                            aria-valuemax={300}
+                            aria-valuenow={sidebarWidth}
+                            onKeyDown={(e) => {
+                                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setSidebarWidth(w => Math.min(300, Math.max(180, w + (e.key === 'ArrowRight' ? 10 : -10))));
+                            }}
                             onMouseDown={(e) => startResize('sidebar', e)}
                             className="w-1 h-full cursor-col-resize hover:bg-telegram-primary/60 transition-colors shrink-0 -ml-0.5 z-10"
                         />
@@ -540,7 +563,14 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onDownloadFolder={handleDownloadFolder}
                     onUploadClick={handleManualUpload}
                     searchTerm={searchTerm}
-                    onSearchChange={setSearchTerm}
+                    onSearchChange={(term) => {
+                        setSearchTerm(term);
+                        setSearchResults([]);
+                        setSelectedKeys([]);
+                        setOrderedFiles([]);
+                        setShowMoveModal(false);
+                        setInternalDragFile(null);
+                    }}
                     isGlobalSearch={isGlobalSearch}
                     isSearching={isSearching}
                     inspectorOpen={inspectorOpen}
@@ -599,7 +629,17 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         role="separator"
                         aria-orientation="vertical"
                         aria-label="Resize inspector"
-                        onMouseDown={(e) => startResize('inspector', e)}
+                            tabIndex={0}
+                            aria-valuemin={240}
+                            aria-valuemax={320}
+                            aria-valuenow={inspectorWidth}
+                            onKeyDown={(e) => {
+                                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setInspectorWidth(w => Math.min(320, Math.max(240, w + (e.key === 'ArrowRight' ? -10 : 10))));
+                            }}
+                            onMouseDown={(e) => startResize('inspector', e)}
                         className="w-1 h-full cursor-col-resize hover:bg-telegram-primary/60 transition-colors shrink-0 -mr-0.5 z-10"
                     />
                     <InspectorPanel

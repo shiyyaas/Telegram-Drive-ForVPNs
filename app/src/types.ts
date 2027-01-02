@@ -85,7 +85,12 @@ export function isVerifiedDriveSource(
     folders: TelegramFolder[],
     fallbackFolderId: number | null
 ): boolean {
+    if (file.folder_id === undefined) return false;
     const resolved = resolveFileFolderId(file, fallbackFolderId);
     if (resolved === null) return true;
     return folders.some((f) => f.id === resolved);
+}
+
+export function cancelQueuedTransfers<T extends { status: string; error?: string }>(items: T[]): T[] {
+    return items.map(item => item.status === 'pending' ? { ...item, status: 'error', error: 'Cancelled before starting' } : item);
 }

@@ -187,14 +187,14 @@ export const api = {
     });
   },
 
-  getThumbnail: (messageId: number, folderId: number | null) => {
+  getThumbnail: (messageId: number, folderId: number | null, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     params.append('message_id', messageId.toString());
     if (folderId !== null && folderId !== undefined) {
       params.append('folder_id', folderId.toString());
     }
     return fetchApi<string>(`/thumbnail?${params.toString()}`, {
-      method: 'GET',
+      method: 'GET', signal,
     });
   },
 

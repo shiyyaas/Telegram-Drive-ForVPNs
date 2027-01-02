@@ -470,7 +470,7 @@ pub async fn cmd_get_files(
   })).into_response()
 }
 
-fn extract_file_from_message(m: &tl::types::Message) -> Option<FileMetadata> {
+fn extract_file_from_message(m: &tl::types::Message, self_id: Option<i64>) -> Option<FileMetadata> {
   let media = m.media.as_ref()?;
   let doc_media = match media {
     tl::enums::MessageMedia::Document(d) => d,
@@ -494,8 +494,8 @@ fn extract_file_from_message(m: &tl::types::Message) -> Option<FileMetadata> {
 
   let folder_id = match &m.peer_id {
     tl::enums::Peer::Channel(c) => Some(c.channel_id),
-    tl::enums::Peer::User(u) => Some(u.user_id),
-    tl::enums::Peer::Chat(c) => Some(c.chat_id),
+    tl::enums::Peer::User(u) if self_id == Some(u.user_id) => None,
+    _ => return None,
   };
 
   Some(FileMetadata {
@@ -553,9 +553,10 @@ pub async fn cmd_search_global(
     _ => Vec::new(),
   };
 
+  let self_id = client.get_me().await.ok().map(|me| me.raw.id());
   for msg in messages {
     if let tl::enums::Message::Message(m) = msg {
-      if let Some(file) = extract_file_from_message(&m) {
+      if let Some(file) = extract_file_from_message(&m, self_id) {
         files.push(file);
       }
     }

@@ -96,6 +96,7 @@ export const InspectorPanel = memo(function InspectorPanel({
             return;
         }
         const controller = new AbortController();
+        setThumb(null);
         thumbnailCache.fetch(singleFile.id, singleFolderId, controller.signal)
             .then((res) => {
                 if (!controller.signal.aborted) setThumb(res);

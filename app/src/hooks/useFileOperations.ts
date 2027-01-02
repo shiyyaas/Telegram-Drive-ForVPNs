@@ -184,7 +184,7 @@ export function useFileOperations(
         const results = await api.searchGlobal(query, signal);
         return results.map(f => ({
             ...f,
-            folder_id: f.folder_id ?? null,
+            folder_id: f.folder_id,
             sizeStr: formatBytes(f.size),
             type: f.icon_type === 'folder' ? 'folder' : 'file',
         }));

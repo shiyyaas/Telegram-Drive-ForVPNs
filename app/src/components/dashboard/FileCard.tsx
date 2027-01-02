@@ -70,6 +70,7 @@ export const FileCard = memo(function FileCard({
         }
 
         const controller = new AbortController();
+        setThumbnail(null);
         setThumbnailLoading(true);
 
         thumbnailCache.fetch(file.id, targetFolderId, controller.signal)

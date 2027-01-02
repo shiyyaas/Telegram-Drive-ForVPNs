@@ -26,6 +26,7 @@ export function TransferTray({
     const activeUploads = uploads.filter(i => i.status === 'pending' || i.status === 'uploading').length;
     const activeDownloads = downloads.filter(i => i.status === 'pending' || i.status === 'downloading').length;
     const totalActive = activeUploads + activeDownloads;
+    const queued = uploads.filter(i => i.status === 'pending').length + downloads.filter(i => i.status === 'pending').length;
     const totalItems = uploads.length + downloads.length;
 
     const handleClearAll = () => {
@@ -57,15 +58,15 @@ export function TransferTray({
                     </span>
                 </button>
                 <div className="flex items-center gap-2">
-                    {totalActive > 0 && (
+                    {queued > 0 && (
                         <button
                             type="button"
                             onClick={handleCancelAll}
-                            aria-label="Cancel all active transfers"
+                            aria-label="Cancel queued transfers" title="Cancel queued transfers; already running transfers will finish"
                             className="text-[11px] text-telegram-danger hover:underline flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-danger rounded px-1"
                         >
                             <XCircle className="w-3 h-3" />
-                            Cancel
+                            Cancel queued
                         </button>
                     )}
                     <button

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { toast } from 'sonner';
-import { DownloadItem, TelegramFile } from '../types';
+import { DownloadItem, TelegramFile, cancelQueuedTransfers } from '../types';
 import type { Store } from '../utils/store';
 
 export function useFileDownload(store: Store | null) {
@@ -85,15 +85,11 @@ export function useFileDownload(store: Store | null) {
     };
 
     const clearFinished = () => {
-        setDownloadQueue(q => q.filter(i => i.status !== 'success'));
+        setDownloadQueue(q => q.filter(i => i.status !== 'success' && i.status !== 'error'));
     };
 
     const cancelAll = () => {
-        setDownloadQueue(q => q.map(i =>
-            i.status === 'pending' || i.status === 'downloading'
-                ? { ...i, status: 'error' as const, error: 'Cancelled' }
-                : i
-        ));
+        setDownloadQueue(cancelQueuedTransfers);
     };
 
     return {

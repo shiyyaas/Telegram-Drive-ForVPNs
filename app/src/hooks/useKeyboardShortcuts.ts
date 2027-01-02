@@ -29,7 +29,7 @@ export function useKeyboardShortcuts({
 }: UseKeyboardShortcutsProps) {
 
     const handleKeyDown = useCallback((e: KeyboardEvent) => {
-        if (!enabled) return;
+        if (!enabled || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
 
         // Don't trigger shortcuts when typing in inputs
         const target = e.target as HTMLElement;
@@ -43,7 +43,8 @@ export function useKeyboardShortcuts({
 
         const isMod = e.metaKey || e.ctrlKey;
 
-        if (isMod && e.key.toLowerCase() === 'a') {
+        const galleryFocused = !!target.closest('[data-gallery-viewport]');
+        if (galleryFocused && isMod && e.key.toLowerCase() === 'a') {
             e.preventDefault();
             onSelectAll();
             return;
@@ -55,7 +56,7 @@ export function useKeyboardShortcuts({
             return;
         }
 
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (galleryFocused && (e.key === 'Delete' || e.key === 'Backspace')) {
             e.preventDefault();
             onDelete();
             return;
@@ -66,6 +67,8 @@ export function useKeyboardShortcuts({
             onEscape();
             return;
         }
+
+        if (!galleryFocused || target.closest('button, a, [role="button"], [role="separator"]')) return;
 
         if (e.key === 'Enter') {
             e.preventDefault();
