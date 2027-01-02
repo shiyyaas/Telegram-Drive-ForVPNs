@@ -694,9 +694,15 @@ async fn walk_older(
 ) -> Result<(), String> {
   let mut batches = 0;
   while !inventory.complete && inventory.items.len() < items_needed && batches < INVENTORY_MAX_BATCHES_PER_CALL {
-    let oldest_known = inventory.items.last().map(|item| item.id);
+    // Continue below the lowest message already scanned, whether or not it
+    // carried media, so a folder with gaps still moves forward.
+    let resume_below = if inventory.scan_cursor > 0 {
+      Some(inventory.scan_cursor)
+    } else {
+      inventory.items.last().map(|item| item.id)
+    };
     let mut iterator = client.iter_messages(peer);
-    if let Some(id) = oldest_known {
+    if let Some(id) = resume_below {
       iterator = iterator.offset_id(id);
     }
 
@@ -706,8 +712,12 @@ async fn walk_older(
       match iterator.next().await {
         Ok(Some(message)) => {
           fetched += 1;
+          let scanned_id = message.id();
           if let Some(item) = inventory_item_from_message(&message) {
             inventory::insert_item(inventory, item);
+          }
+          if inventory.scan_cursor == 0 || scanned_id < inventory.scan_cursor {
+            inventory.scan_cursor = scanned_id;
           }
         }
         Ok(None) => {

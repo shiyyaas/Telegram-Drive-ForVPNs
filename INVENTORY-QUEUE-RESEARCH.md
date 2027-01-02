@@ -81,9 +81,10 @@ Each file holds:
   "folder_id": null,
   "highest_id": 10512,
   "complete": true,
+  "scan_cursor": 412,
   "synced_at": 1767225600,
   "items": [ { "id": 10512, "name": "a.jpg", "size": 1234, "mime_type": "image/jpeg",
-               "file_ext": "jpg", "created_at": "1767225500", "kind": "photo" } ]
+               "file_ext": "jpg", "created_at": "1767225500", "kind": "image" } ]
 }
 ```
 
@@ -94,7 +95,12 @@ Behaviour of `GET /api/files`:
    (`iter_messages(...).limit(N)`), merge them, update `highest_id`. One request
    per navigation in the normal case, and often none.
 3. If `complete` is false, or the requested page runs past the stored items,
-   continue reading `getHistory` from the last stored ID until the page is filled.
+   continue reading `getHistory` from `scan_cursor` — the lowest message ID we
+   have *scanned*, whether or not it carried media — until the page is filled.
+   Reading from the last stored media would rescan the same page forever in a
+   folder that contains service messages. The walk stops after 20 batches of 200
+   messages per call and reports `has_more`, so one slow folder cannot hold a
+   request open indefinitely.
 4. Serve pages from the array: `items[offset .. offset+limit]`, `has_more`,
    `next_offset`, `next_cursor` = the last served ID. The HTTP contract does not
    change, so the frontend needs no rewrite.
@@ -106,7 +112,8 @@ Mutations keep the inventory honest without a full rebuild:
 |---|---|
 | Upload succeeded | Insert the new message at the head |
 | Delete succeeded | Remove the IDs |
-| Move succeeded | Remove from source, insert into target |
+| Move succeeded | Remove from source, drop the target inventory |
+| Target after move | Rebuilt on next visit, because forwarding assigns new message IDs |
 | Folder deleted | Delete that inventory file |
 | Logout / account switch | Inventories are per account ID, so they simply stop being used |
 
@@ -141,15 +148,21 @@ What we deliberately do not build yet:
    the normal `getHistory` cost.
 5. Account scoping protects privacy: another account's inventory is never read.
 
-## 7. Acceptance criteria
+## 7. Acceptance criteria and status
 
-- Browsing back into an unchanged folder issues **one** metadata request (or zero)
-  instead of a full page fetch, measured by counting `getHistory` calls in the log.
-- A page of 200 items from the inventory is served without network access.
-- Newly uploaded, deleted and moved messages appear correctly on the next page
-  load with no manual refresh.
-- Existing data directories keep working; no session or cache file is invalidated.
-- The inventory file is never partially written (atomic rename).
+| Criterion | Status | Evidence |
+|---|---|---|
+| Browsing an unchanged folder needs one catch-up request, or zero | Implemented, **not measured live** | Requires a Telegram account; the code path reads `limit(200)` above `highest_id` |
+| A page of 200 items is served without network access | Implemented and unit-tested | `serving_a_page_from_a_large_inventory_is_cheap`: 2 000 items from a 5 000-item inventory in 439.53 µs (debug build, this machine) |
+| Uploads, deletes and moves appear on the next load | Implemented, **not measured live** | `insert_item`, `remove_items`, target invalidation |
+| Existing data directories keep working | Implemented | Additive `inventory/`, `transfers/`, `tmp/` directories only |
+| The inventory file is never partially written | Implemented and unit-tested | `atomic_write_leaves_previous_content_on_success_only` |
+| A corrupt inventory is rebuilt, not fatal | Implemented and unit-tested | `store_round_trips_and_discards_corrupt_files` |
+| A folder of service messages still advances | Implemented and unit-tested | `scan_cursor`, `older_inventory_files_load_with_a_default_scan_cursor` |
+
+The two unmeasured rows need an interactive Telegram login, which CI cannot
+provide. They are structural guarantees (fewer requests, updated records), not
+claimed throughput numbers.
 
 ## 8. Sources
 

@@ -33,6 +33,11 @@ pub struct Inventory {
     pub highest_id: i32,
     /// True once we have walked the folder to its beginning.
     pub complete: bool,
+    /// Lowest message ID we have scanned. Every message at or below it has been
+    /// looked at, including ones that carry no media, so a folder full of service
+    /// messages still advances instead of rescanning the same page.
+    #[serde(default)]
+    pub scan_cursor: i32,
     pub synced_at: i64,
     pub items: Vec<InventoryItem>,
 }
@@ -44,6 +49,7 @@ impl Inventory {
             folder_id,
             highest_id: 0,
             complete: false,
+            scan_cursor: 0,
             synced_at: 0,
             items: Vec::new(),
         }
@@ -239,6 +245,14 @@ mod tests {
         store.remove(42, Some(-100));
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn older_inventory_files_load_with_a_default_scan_cursor() {
+        let json = r#"{"version":1,"folder_id":null,"highest_id":7,"complete":false,"synced_at":1,"items":[]}"#;
+        let inventory: Inventory = serde_json::from_str(json).expect("legacy inventory must load");
+        assert_eq!(inventory.scan_cursor, 0);
+        assert_eq!(inventory.highest_id, 7);
     }
 
     #[test]
