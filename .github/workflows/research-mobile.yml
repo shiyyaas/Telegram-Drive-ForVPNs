@@ -1,0 +1,139 @@
+name: Research mobile core
+
+# Cross-compilation gate for MOBILE-APP-RESEARCH.md. It answers one question with
+# evidence: does the locked Rust dependency tree (Tokio, Grammers, native SQLite)
+# build and link for Android ABIs? Research tooling only; it never packages,
+# signs or publishes an app.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'research/mobile-core-spike/**'
+      - '.github/workflows/research-mobile.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android-cross-compile:
+    name: android (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            research/mobile-core-spike/target
+          key: mobile-spike-${{ matrix.target }}-${{ hashFiles('research/mobile-core-spike/Cargo.lock') }}
+
+      - name: Locate Android NDK
+        id: ndk
+        run: |
+          SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          NDK=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NDK" ]; then
+            yes | "$SDK"/cmdline-tools/latest/bin/sdkmanager --install "ndk;27.2.12479018" >/dev/null
+            NDK=$(ls -d "$SDK"/ndk/* | sort -V | tail -1)
+          fi
+          echo "path=$NDK" >> "$GITHUB_OUTPUT"
+          echo "NDK=$NDK"
+          ls "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep -c clang
+
+      - name: Configure cross-compilation
+        run: |
+          NDK="${{ steps.ndk.outputs.path }}"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          API=24
+          case "${{ matrix.target }}" in
+            aarch64-linux-android) TRIPLE=aarch64-linux-android ;;
+            armv7-linux-androideabi) TRIPLE=armv7a-linux-androideabi ;;
+            x86_64-linux-android) TRIPLE=x86_64-linux-android ;;
+          esac
+          UPPER=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          {
+            echo "CC_${UPPER}=$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
+            echo "AR_${UPPER}=$TOOLCHAIN/bin/llvm-ar"
+            echo "CARGO_TARGET_${UPPER}_LINKER=$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
+          } >> "$GITHUB_ENV"
+          echo "Cross-compiling for ${{ matrix.target }} (API $API)"
+
+      - name: Build mobile core spike
+        id: spike
+        continue-on-error: true
+        working-directory: research/mobile-core-spike
+        shell: bash
+        run: |
+          cargo build --release --target ${{ matrix.target }} 2>&1 | tee build.log | tail -40
+          ARTIFACT=target/${{ matrix.target }}/release/mobile-core-spike
+          if [ -f "$ARTIFACT" ]; then
+            SIZE=$(stat -c %s "$ARTIFACT")
+            FILE=$(file -b "$ARTIFACT")
+            echo "result=pass" >> "$GITHUB_OUTPUT"
+            echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+            echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=fail" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build headless backend for Android
+        id: backend
+        continue-on-error: true
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          cargo build --release --target ${{ matrix.target }} 2>&1 | tee /tmp/backend-build.log | tail -60
+          ARTIFACT=target/${{ matrix.target }}/release/app
+          if [ -f "$ARTIFACT" ]; then
+            echo "result=pass" >> "$GITHUB_OUTPUT"
+            echo "size=$(stat -c %s "$ARTIFACT")" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=fail" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Summarise
+        if: always()
+        shell: bash
+        run: |
+          NDK_VERSION=$(basename "${{ steps.ndk.outputs.path }}")
+          {
+            echo "### Android cross-compile: ${{ matrix.target }}"
+            echo
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| NDK | $NDK_VERSION |"
+            echo "| rustc | $(rustc --version) |"
+            echo "| spike | ${{ steps.spike.outputs.result }} (${{ steps.spike.outputs.size }} B, ${{ steps.spike.outputs.file }}) |"
+            echo "| headless backend | ${{ steps.backend.outputs.result }} (${{ steps.backend.outputs.size }} B) |"
+            echo
+            if [ "${{ steps.backend.outputs.result }}" = "fail" ]; then
+              echo 'First backend errors:'
+              echo '```'
+              grep -E "^error" -A6 /tmp/backend-build.log | head -60 || echo "no cargo errors captured"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-cross-${{ matrix.target }}
+          path: |
+            research/mobile-core-spike/build.log
+            /tmp/backend-build.log
+          if-no-files-found: warn

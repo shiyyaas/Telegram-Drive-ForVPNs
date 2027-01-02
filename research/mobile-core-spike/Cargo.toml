@@ -1,0 +1,16 @@
+[package]
+name = "mobile-core-spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
+grammers-client = { git = "https://github.com/Lonami/grammers", rev = "d07f96f" }
+grammers-session = { git = "https://github.com/Lonami/grammers", rev = "d07f96f" }
+grammers-mtsender = { git = "https://github.com/Lonami/grammers", rev = "d07f96f", features = ["proxy"] }
+grammers-tl-types = { git = "https://github.com/Lonami/grammers", rev = "d07f96f" }
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
