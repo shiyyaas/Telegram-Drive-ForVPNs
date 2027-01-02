@@ -678,9 +678,11 @@ downloads for thumbnails must never happen.
 
 Ordered by cost, cheapest first, and never violating §16:
 
-1. **Telegram-supplied thumbnail** (third-party photos and videos) — one small
-   `upload.getFile` on the thumb location, cached by composite key. Already
-   implemented in `preview.rs`/`cache.rs`.
+1. **Telegram-supplied thumbnail** (third-party photos and videos) — already
+   implemented in `preview.rs`: inline thumbnail bytes are used first
+   (`PhotoSize::to_data`), otherwise the smallest downloadable variant of at
+   least 320 px and at most 256 KiB (`MAX_THUMBNAIL_BYTES`) is fetched once and
+   cached by account, peer, message and variant.
 2. **Client-side photo thumbnail** — read the local file (import) or the original
    once ordered by the user, decode with the scaled IDCT path and resize with
    SIMD. Measured cost is in §5.1: about 70 ms and 15 MB peak for a 12 MP JPEG,

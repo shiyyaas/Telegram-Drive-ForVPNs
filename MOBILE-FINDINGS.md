@@ -301,7 +301,7 @@ should keep the visual identity and change the navigation model.
 | Gate | Result |
 |---|---|
 | Core compiles and links for Android ABIs | **Pass** — three ABIs, no source changes (§12.1) |
-| Core runs in an Android userspace | **Blocked on CI plumbing, not on the code.** Six attempts with distinct root causes are recorded in §21.4. A health response from the device is still outstanding |
+| Core runs in an Android userspace | **Pass** — 21 175 832-byte x86_64 binary pushed to an API 34 emulator, backend answered `health=[telegram-drive]`, `stream=[14201]`, Axum bound :8550 and Actix bound :14201 with 2 workers, resident 8 764 KiB (§21.4) |
 | Tauri 2 mobile shell can host the existing UI | Not yet tested — requires a narrow prototype |
 | Transfers survive screen-off | Not yet tested — requires a device and a UIDT job |
 | Low-end device performance | Not yet tested — no device available |
@@ -326,7 +326,37 @@ upload, one permission, one background behaviour) in a separate workflow, keep
 it isolated from the desktop release pipeline, and decide between options A and
 B on its measurements. Until that gate passes, the mobile plan stays research.
 
-### 21.4 Runtime smoke test: what failed and why
+### 21.4 Runtime smoke test: result and history
+
+**Result: pass**, run 53327578467, `android runtime (emulator)` in 2m41s. Measured
+evidence from the device:
+
+```text
+app/src-tauri/target/x86_64-linux-android/release/app: 1 file pushed (21175832 bytes)
+launched
+health=[telegram-drive]   stream=[14201]
+[INFO app_lib::server] Streaming Server started successfully on http://127.0.0.1:14201
+[INFO actix_server::server] starting service: "actix-web-service-127.0.0.1:14201", workers: 2
+Telegram Drive running at http://127.0.0.1:8550.
+shell  1621  1  10825660  8764  futex_wait  0 S telegram-drive
+```
+
+What this proves, and what it does not:
+
+- **Proves** the existing Rust backend — Axum REST server, Actix streaming server,
+  Tokio runtime and the SQLite session layer — starts and serves on Android's
+  bionic libc without a single source change, using 8.5 MB resident at idle.
+- **Does not prove** anything about the Tauri mobile shell, WebView rendering,
+  foreground services, Doze behaviour, or filesystem access rules. Those remain
+  §21.2 items 1 and 3-6.
+- The emulator is x86_64 with an API 34 `google_apis` image; ARM device behaviour
+  and real codec support are still untested.
+
+#### Why the first seven attempts failed
+
+Each failure had a different root cause. They are recorded because they are
+environment traps, not application defects, and any future mobile job will hit
+them again.
 
 The runtime job pushes the x86_64 release binary into an emulator, starts it with
 `--no-browser` and asks `/api/health` through `adb forward`. Every attempt failed
@@ -341,6 +371,8 @@ is worth recording because they are environment traps, not application defects.
 | 4 | `adb wait-for-device` timed out after 300 s | No AVD existed; its creation error had been discarded | Print `avdmanager` output, verify the system image |
 | 5 | `ls: cannot access '/home/runner/.android/avd'`, exit 2 | `avdmanager` wrote the AVD to `$HOME/.config/.android/avd` while the emulator searched `$HOME/.android/avd` | Export one `ANDROID_AVD_HOME` for both |
 | 6 | `device never appeared` ~60 s after launch | `yes \| sdkmanager … \| tail -5` died with SIGPIPE mid-install, leaving the emulator package and image incomplete | Use the preinstalled image, install without a pipe |
+| 7 | Emulator launched but `timeout 300 '' wait-for-device` | `$GITHUB_ENV` writes do not apply to the current step, so `$ADB` expanded to an empty string | Assign `ADB` as a shell variable first, export it for later steps too |
+| 8 | Boot passed, runtime step exited 127 | The `ADB=… >> $GITHUB_ENV` line had been lost in an earlier edit | Re-export and verify with `grep` before pushing |
 
 Verified environment facts from these runs (useful for any future mobile job):
 
