@@ -11,6 +11,7 @@ interface UseKeyboardShortcutsProps {
     onArrowDown?: () => void;
     onArrowLeft?: () => void;
     onArrowRight?: () => void;
+    onHelp?: () => void;
     enabled?: boolean;
 }
 
@@ -25,6 +26,7 @@ export function useKeyboardShortcuts({
     onArrowDown,
     onArrowLeft,
     onArrowRight,
+    onHelp,
     enabled = true
 }: UseKeyboardShortcutsProps) {
 
@@ -42,6 +44,12 @@ export function useKeyboardShortcuts({
         }
 
         const isMod = e.metaKey || e.ctrlKey;
+
+        if (e.key === '?' && !isMod) {
+            e.preventDefault();
+            onHelp?.();
+            return;
+        }
 
         const galleryFocused = !!target.closest('[data-gallery-viewport]');
         if (galleryFocused && isMod && e.key.toLowerCase() === 'a') {
@@ -106,7 +114,7 @@ export function useKeyboardShortcuts({
             onArrowRight?.();
             return;
         }
-    }, [enabled, onSelectAll, onDelete, onEscape, onSearch, onEnter, onSpace, onArrowUp, onArrowDown, onArrowLeft, onArrowRight]);
+    }, [enabled, onSelectAll, onDelete, onEscape, onSearch, onEnter, onSpace, onArrowUp, onArrowDown, onArrowLeft, onArrowRight, onHelp]);
 
     useEffect(() => {
         window.addEventListener('keydown', handleKeyDown);

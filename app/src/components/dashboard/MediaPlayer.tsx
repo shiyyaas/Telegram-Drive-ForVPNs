@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Loader2, Music, AlertCircle } from 'lucide-react';
+import { X, Loader2, Music, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../../services/api';
 import { TelegramFile } from '../../types';
 import { COMMON_EXTENSION_SETS } from '../../utils/fileExtensions';
@@ -8,9 +8,12 @@ interface MediaPlayerProps {
     file: TelegramFile;
     onClose: () => void;
     activeFolderId: number | null;
+    onPrev?: () => void;
+    onNext?: () => void;
+    position?: { index: number; total: number } | null;
 }
 
-export function MediaPlayer({ file, onClose, activeFolderId }: MediaPlayerProps) {
+export function MediaPlayer({ file, onClose, activeFolderId, onPrev, onNext, position }: MediaPlayerProps) {
     const folderIdParam = activeFolderId !== null ? activeFolderId.toString() : 'home';
     const [streamPort, setStreamPort] = useState<number>(14201);
     const [isBuffering, setIsBuffering] = useState(true);
@@ -28,11 +31,24 @@ export function MediaPlayer({ file, onClose, activeFolderId }: MediaPlayerProps)
                 e.preventDefault();
                 e.stopPropagation();
                 onClose();
+                return;
+            }
+            // Native media controls own the arrow keys while they are focused.
+            const tag = (e.target as HTMLElement | null)?.tagName;
+            if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'INPUT') return;
+            if (e.key === 'ArrowLeft' && onPrev) {
+                e.preventDefault();
+                e.stopPropagation();
+                onPrev();
+            } else if (e.key === 'ArrowRight' && onNext) {
+                e.preventDefault();
+                e.stopPropagation();
+                onNext();
             }
         };
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [onClose]);
+    }, [onClose, onPrev, onNext]);
 
     const streamUrl = `http://localhost:${streamPort}/stream/${folderIdParam}/${file.id}`;
     const ext = file.name.toLowerCase().split('.').pop() || '';
@@ -58,16 +74,45 @@ export function MediaPlayer({ file, onClose, activeFolderId }: MediaPlayerProps)
                     <span className="text-[11px] font-mono text-zinc-400 shrink-0">
                         {file.sizeStr}
                     </span>
+                    {position && (
+                        <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                            {position.index + 1} / {position.total}
+                        </span>
+                    )}
                 </div>
-                <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Close player"
-                    title="Close player (Esc)"
-                    className="w-8 h-8 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                    <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                    {onPrev && (
+                        <button
+                            type="button"
+                            onClick={onPrev}
+                            aria-label="Previous file"
+                            title="Previous file (Left arrow)"
+                            className="w-8 h-8 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                            <ChevronLeft className="w-4 h-4" />
+                        </button>
+                    )}
+                    {onNext && (
+                        <button
+                            type="button"
+                            onClick={onNext}
+                            aria-label="Next file"
+                            title="Next file (Right arrow)"
+                            className="w-8 h-8 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                            <ChevronRight className="w-4 h-4" />
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Close player"
+                        title="Close player (Esc)"
+                        className="w-8 h-8 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
             </div>
 
             <div className="flex-1 flex items-center justify-center p-4" onClick={onClose}>

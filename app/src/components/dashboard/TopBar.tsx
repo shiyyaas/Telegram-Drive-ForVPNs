@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import {
-    Upload, Download, Search, X, PanelRight, FolderInput, Trash2, Menu
+    Upload, Download, Search, X, PanelRight, FolderInput, Trash2, Menu, Keyboard
 } from 'lucide-react';
 
 interface TopBarProps {
@@ -20,6 +20,7 @@ interface TopBarProps {
     isSearching: boolean;
     inspectorOpen: boolean;
     onToggleInspector: () => void;
+    onShowShortcuts: () => void;
     onOpenMobileSidebar?: () => void;
 }
 
@@ -40,6 +41,7 @@ export const TopBar = memo(function TopBar({
     isSearching,
     inspectorOpen,
     onToggleInspector,
+    onShowShortcuts,
     onOpenMobileSidebar,
 }: TopBarProps) {
     return (
@@ -64,6 +66,11 @@ export const TopBar = memo(function TopBar({
                 </h1>
                 <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-telegram-elevated border border-telegram-border text-[11px] font-mono text-telegram-subtext">
                     {loadedCount}{isLoadingMore ? '+' : ''}
+                </span>
+                <span className="sr-only" role="status" aria-live="polite">
+                    {selectedCount > 0
+                        ? `${selectedCount} of ${loadedCount} items selected`
+                        : `${loadedCount} items loaded${isLoadingMore ? ', still loading' : ''}`}
                 </span>
             </div>
 
@@ -98,7 +105,7 @@ export const TopBar = memo(function TopBar({
             {/* Right: Selection Actions + Primary Actions */}
             <div className="flex items-center gap-1.5 shrink-0">
                 {selectedCount > 0 && (
-                    <div className="hidden xl:flex items-center gap-1 mr-1 px-2 py-1 rounded-md bg-telegram-elevated border border-telegram-border">
+                    <div className="hidden lg:flex items-center gap-1 mr-1 px-2 py-1 rounded-md bg-telegram-elevated border border-telegram-border">
                         <span className="text-[11px] font-medium text-telegram-text px-1">
                             {selectedCount} selected
                         </span>
@@ -160,6 +167,16 @@ export const TopBar = memo(function TopBar({
                     aria-label="Download all loaded files in folder"
                 >
                     <Download className="w-4 h-4" />
+                </button>
+
+                <button
+                    type="button"
+                    onClick={onShowShortcuts}
+                    title="Keyboard shortcuts (?)"
+                    aria-label="Keyboard shortcuts"
+                    className="w-8 h-8 flex items-center justify-center rounded-md text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus"
+                >
+                    <Keyboard className="w-4 h-4" />
                 </button>
 
                 <button

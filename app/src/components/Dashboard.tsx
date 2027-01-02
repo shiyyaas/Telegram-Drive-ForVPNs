@@ -9,6 +9,7 @@ import {
     getFileKey, resolveFileFolderId, isVerifiedDriveSource, cancelQueuedTransfers
 } from '../types';
 import { COMMON_EXTENSION_SETS } from '../utils/fileExtensions';
+import { neighbourFile } from '../utils/galleryNavigation';
 
 // Components
 import { Sidebar } from './dashboard/Sidebar';
@@ -20,6 +21,7 @@ import { MoveToFolderModal } from './dashboard/MoveToFolderModal';
 import { PreviewModal } from './dashboard/PreviewModal';
 import { MediaPlayer } from './dashboard/MediaPlayer';
 import { SettingsModal } from './dashboard/SettingsModal';
+import { ShortcutHelp } from './dashboard/ShortcutHelp';
 import { DragDropOverlay } from './dashboard/DragDropOverlay';
 import { ExternalDropBlocker } from './dashboard/ExternalDropBlocker';
 
@@ -113,6 +115,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
+    const [showShortcuts, setShowShortcuts] = useState(false);
     const [previewFile, setPreviewFile] = useState<TelegramFile | null>(null);
     const [playingFile, setPlayingFile] = useState<TelegramFile | null>(null);
     const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
@@ -326,6 +329,10 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             setShowSettings(false);
             return;
         }
+        if (showShortcuts) {
+            setShowShortcuts(false);
+            return;
+        }
         if (showMoveModal) {
             setShowMoveModal(false);
             return;
@@ -337,7 +344,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         if (searchTerm) {
             setSearchTerm('');
         }
-    }, [previewFile, playingFile, showSettings, showMoveModal, selectedKeys.length, searchTerm]);
+    }, [previewFile, playingFile, showSettings, showShortcuts, showMoveModal, selectedKeys.length, searchTerm]);
 
     const handleFocusSearch = useCallback(() => {
         const input = document.querySelector('input[aria-label="Search files"]') as HTMLInputElement | null;
@@ -382,8 +389,29 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         onArrowDown: () => moveSelection(viewMode === 'list' ? 1 : columnsRef.current),
         onArrowLeft: () => moveSelection(-1),
         onArrowRight: () => moveSelection(1),
-        enabled: !previewFile && !playingFile && !showMoveModal && !showSettings,
+        onHelp: () => setShowShortcuts((open) => !open),
+        enabled: !previewFile && !playingFile && !showMoveModal && !showSettings && !showShortcuts,
     });
+
+    /** The ordered files currently reachable by preview navigation. */
+    const previewList = useMemo(() => {
+        if (orderedFiles.length > 0) return orderedFiles;
+        return displayedFiles;
+    }, [orderedFiles, displayedFiles]);
+
+    const previewPosition = useMemo(() => {
+        const active = previewFile ?? playingFile;
+        if (!active || previewList.length === 0) return null;
+        const index = previewList.findIndex((f) => getFileKey(f) === getFileKey(active));
+        return index === -1 ? null : { index, total: previewList.length };
+    }, [previewFile, playingFile, previewList]);
+
+    const stepPreview = useCallback((delta: number) => {
+        const active = previewFile ?? playingFile;
+        if (!active) return;
+        const next = neighbourFile(previewList, getFileKey(active), delta);
+        if (next) handlePreview(next);
+    }, [previewFile, playingFile, previewList, handlePreview]);
 
     const handleFileClick = useCallback((e: React.MouseEvent, file: TelegramFile) => {
         e.stopPropagation();
@@ -586,6 +614,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     isSearching={isSearching}
                     inspectorOpen={inspectorOpen}
                     onToggleInspector={() => setInspectorOpen((o) => !o)}
+                    onShowShortcuts={() => setShowShortcuts(true)}
                     onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
                 />
 
@@ -713,6 +742,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         file={playingFile}
                         onClose={() => setPlayingFile(null)}
                         activeFolderId={playingFolderId}
+                        onPrev={() => stepPreview(-1)}
+                        onNext={() => stepPreview(1)}
+                        position={previewPosition}
                         key="media-player"
                     />
                 )}
@@ -725,8 +757,13 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     activeFolderId={previewFolderId}
                     onDownload={() => handleDownload(previewFile)}
                     onClose={() => setPreviewFile(null)}
+                    onPrev={() => stepPreview(-1)}
+                    onNext={() => stepPreview(1)}
+                    position={previewPosition}
                 />
             )}
+
+            {showShortcuts && <ShortcutHelp onClose={() => setShowShortcuts(false)} />}
 
             {showSettings && (
                 <SettingsModal

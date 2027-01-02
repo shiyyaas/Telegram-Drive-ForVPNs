@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
-import { X, File, Download, RefreshCw, AlertCircle } from 'lucide-react';
+import { X, File, Download, RefreshCw, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../../services/api';
 import { TelegramFile } from '../../types';
 import { COMMON_EXTENSION_SETS } from '../../utils/fileExtensions';
@@ -11,13 +11,16 @@ interface PreviewModalProps {
     onClose: () => void;
     onDownload?: () => void;
     activeFolderId: number | null;
+    onPrev?: () => void;
+    onNext?: () => void;
+    position?: { index: number; total: number } | null;
 }
 
 function getExtension(filename: string): string {
     return filename.toLowerCase().split('.').pop() || '';
 }
 
-export function PreviewModal({ file, onClose, onDownload, activeFolderId }: PreviewModalProps) {
+export function PreviewModal({ file, onClose, onDownload, activeFolderId, onPrev, onNext, position }: PreviewModalProps) {
     const [src, setSrc] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -33,11 +36,23 @@ export function PreviewModal({ file, onClose, onDownload, activeFolderId }: Prev
                 e.preventDefault();
                 e.stopPropagation();
                 onClose();
+                return;
+            }
+            // PDF navigation keeps its own arrow-key handling.
+            if (isPdf) return;
+            if (e.key === 'ArrowLeft' && onPrev) {
+                e.preventDefault();
+                e.stopPropagation();
+                onPrev();
+            } else if (e.key === 'ArrowRight' && onNext) {
+                e.preventDefault();
+                e.stopPropagation();
+                onNext();
             }
         };
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [onClose]);
+    }, [onClose, onPrev, onNext, isPdf]);
 
     const loadPreview = useCallback(async () => {
         setLoading(true);
@@ -97,8 +112,35 @@ export function PreviewModal({ file, onClose, onDownload, activeFolderId }: Prev
                     <span className="text-[11px] font-mono text-zinc-400 shrink-0">
                         {file.sizeStr}
                     </span>
+                    {position && (
+                        <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                            {position.index + 1} / {position.total}
+                        </span>
+                    )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                    {!isPdf && onPrev && (
+                        <button
+                            type="button"
+                            onClick={onPrev}
+                            aria-label="Previous file"
+                            title="Previous file (Left arrow)"
+                            className="w-8 h-8 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                            <ChevronLeft className="w-4 h-4" />
+                        </button>
+                    )}
+                    {!isPdf && onNext && (
+                        <button
+                            type="button"
+                            onClick={onNext}
+                            aria-label="Next file"
+                            title="Next file (Right arrow)"
+                            className="w-8 h-8 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                            <ChevronRight className="w-4 h-4" />
+                        </button>
+                    )}
                     {onDownload && (
                         <button
                             type="button"
