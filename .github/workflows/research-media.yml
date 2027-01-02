@@ -54,15 +54,14 @@ jobs:
             ./target/release/media-probe fixture --dir fixtures
           fi
 
-      - name: Generate video fixtures
+      - name: Generate video fixtures (Linux only, for realistic sizes)
+        if: runner.os == 'Linux'
         working-directory: research/media-probe
         shell: bash
         run: |
-          mkdir -p fixtures
-          run() { if [ "$RUNNER_OS" = "Windows" ]; then ffmpeg.exe -hide_banner -loglevel error "$@"; else ffmpeg -hide_banner -loglevel error "$@"; fi; }
-          run -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y fixtures/video-faststart.mp4
-          run -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -y fixtures/video-moov-end.mp4
-          run -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -f lavfi -i sine=frequency=440:sample_rate=48000 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest -y fixtures/video-audio.mp4
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y fixtures/large-faststart.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -y fixtures/large-moov-end.mp4
 
       - name: Measure
         working-directory: research/media-probe
@@ -76,7 +75,7 @@ jobs:
             uname -a || true
             (command -v nproc >/dev/null && nproc) || echo "cpus=unknown"
             rustc --version
-            cat /proc/meminfo | head -1 || true
+            head -1 /proc/meminfo 2>/dev/null || true
           } | tee env.txt
           for f in fixtures/photo-12mp.jpg fixtures/photo-24mp.jpg; do
             for method in full scaled stream; do
@@ -87,7 +86,7 @@ jobs:
           for f in fixtures/video-*.mp4; do
             $BIN container --file "$f" | tee -a results.jsonl
           done
-          $BIN container --file fixtures/video-moov-end.mp4 --prefix 32768 | tee -a results.jsonl
+          $BIN container --file fixtures/video-moov-end.mp4 --prefix 4096 | tee -a results.jsonl
 
       - name: Summarise
         working-directory: research/media-probe
