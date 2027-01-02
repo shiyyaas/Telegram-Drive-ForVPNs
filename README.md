@@ -102,7 +102,7 @@ This version includes specific backend enhancements to handle the high latency, 
 
 ## Native Windows desktop (Tauri 2)
 
-The [native Windows desktop application v1.1.9](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.1.9) is implemented in [desktop/](desktop/README.md). It bundles the same React frontend and headless Rust backend, automatically manages the local backend, and includes native drag and drop and a tray menu. The existing v1.1.8 browser-based package remains available. See [native desktop builds](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/workflows/tauri-desktop.yml).
+The [native Windows desktop application v1.3.0](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.3.0) is implemented in [desktop/](desktop/README.md). It bundles the same React frontend and headless Rust backend, automatically manages the local backend, and includes native drag and drop and a tray menu. The existing v1.1.8 browser-based package remains available. See [native desktop builds](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/workflows/tauri-desktop.yml).
 
 ## Windows application
 

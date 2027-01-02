@@ -86,6 +86,7 @@ Run all official project builds, automated build validation, research builds, an
 ## Current implementation status
 
 - The redesigned workspace shipped in [v1.2.0](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.2.0), retaining Grid, Justified, Waterfall, and List views, media filters, inspector, transfer tray, previews, authentication, and responsive dark/light layouts.
+- [v1.3.0](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.3.0) shipped real Telegram thumbnails, the account-scoped bounded media cache, cursor-based paging, preview and player navigation, and the shortcut reference. Release metadata and provenance live in `release/tauri-windows.json`; do not edit that file without a new validated build.
 - Frontend composite keys, verified mutation guards, cancellation, and bounded thumbnail caching are implemented. Since v1.3.0 the backend requests Telegram's own thumbnail variants, keys disk caches by account, folder and message with a 512 MiB bound, and continues folder listings from a message cursor. Local AI search is still a proposal: see [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) for what is verified and what remains.
 - GitHub Actions validates and packages native and legacy Windows builds. See the workflow history for current test results rather than treating this section as live status.
 - Local AI search remains a proposed future feature. Do not download models, index user media, or implement the research roadmap unless the owner requests it.
