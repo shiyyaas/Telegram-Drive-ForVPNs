@@ -10,7 +10,7 @@ Build optional, fully local search in stages. Keep ordinary search functional wi
 
 The important distinction from Eagle: Eagle's description search works against existing textual metadata, while its image-reference search compares image content. Telegram Drive should eventually support both and **text-to-image content retrieval**, where a phrase can match a photograph even if its name is meaningless.
 
-Before visual indexing, fix the existing thumbnail acquisition and disk cache: today the backend retrieves full media under a thumbnail endpoint and keys cached bytes by message ID alone. Bulk use would be wasteful over VPNs and could index a different file when message IDs overlap. This is a prerequisite, not an implementation change made by this research.
+Before visual indexing, the existing thumbnail acquisition and disk cache had to be fixed: the backend retrieved full media under a thumbnail endpoint and keyed cached bytes by message ID alone. Both prerequisites were resolved in v1.3.0 and are documented in [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md). What remains before indexing is model evaluation and a measured prototype; see [Limitations](MEDIA-CACHE-RESEARCH.md#8-limitations-and-next-steps).
 
 ## Contents
 
@@ -55,10 +55,12 @@ Evidence from current repo:
 - [File metadata](app/src-tauri/src/models.rs) includes folder_id, message ID, filename, file size, extension, MIME type and created_at. There are no persistent tags/notes/captions in this model.
 - [Current pagination/search](app/src-tauri/src/commands/fs.rs) is Telegram-based. Global document search requests up to 50 results and the redesigned UI limits actionable results to verified Drive sources. This is not a complete library-wide local index and excludes some media.
 - [Existing frontend API](app/src/services/api.ts) has thumbnail/preview and standard file operations. [Thumbnail store](app/src/services/thumbnailStore.ts) is bounded in memory and uses folder/message identity.
-- **Critical finding:** [Rust preview.rs](app/src-tauri/src/commands/preview.rs) uses the same message-ID-only filename pattern in preview and thumbnail disk caches. The thumbnail lookup scans the existing directory for a matching prefix before authenticated peer retrieval, and its new acquisition calls download_media on the entire Media object. It is not a true size-limited Telegram thumbnail service. Existing cache clearing removes previews but not all thumbnail files. The in-memory frontend key fix cannot remove these disk-level risks.
+- **Former critical finding, now resolved in v1.3.0.** [Rust preview.rs](app/src-tauri/src/commands/preview.rs) used a message-ID-only filename pattern in both disk caches, scanned directories by filename prefix, and obtained "thumbnails" by calling `download_media` on the entire `Media` object; cache clearing also skipped thumbnail files. The resolution — account/peer/message-scoped paths, atomic writes, a 512 MiB byte bound, and selection of a real `PhotoSize` variant — is verified in [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md).
 - [Desktop architecture](desktop/README.md) already provides React in a Tauri 2 WebView2 shell, a local Rust backend and persistent DATA_DIR. Reuse this structure, not remote services.
 
-### P0 — True thumbnail acquisition
+### P0 — True thumbnail acquisition (resolved in v1.3.0)
+
+Kept for traceability. The implemented selection policy, cache identity, bounds, and remaining transport costs are recorded in [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md). The original proposal follows.
 
 The Telegram API supports selecting a thumbnail size through the photo/document file location's thumb_size field [10]. Crucially, our pinned Grammers revision d07f96f already has mechanisms for this [11]:
 
@@ -198,10 +200,10 @@ Model file size is not inference RAM; ONNX runtime, model sessions, activation b
 
 ## 8. User experience and feature roadmap
 
-### Phase 0 — Preconditions and baseline (future)
-- True Telegram thumbnails, account-scoped cache identity, preview cache correctness and rate-limit tests.
-- Local catalog/FTS5 baseline, mock large library, incremental catalog and source verification.
-- Model licensing and pinned dependency review. No user account access in CI.
+### Phase 0 — Preconditions and baseline (partly complete)
+- Done in v1.3.0: true Telegram thumbnails, account-scoped cache identity, preview cache correctness, cursor-based listing.
+- Outstanding: rate-limit and flood-wait tests against a mock transport, a local catalog/FTS5 baseline, a synthetic large-library fixture, and incremental catalog verification.
+- Outstanding: model licensing and pinned dependency review. No user account access in CI.
 
 ### Phase 1 — Local metadata search
 - Text match using exact/FTS baseline plus optional compact semantic model.

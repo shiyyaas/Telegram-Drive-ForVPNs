@@ -185,7 +185,8 @@ pub async fn cmd_get_preview(
 
     let size = match &media {
         Media::Document(d) => d.size() as u64,
-        Media::Photo(_) => 1024 * 1024,
+        // Photo sizes are not declared here; the limit is checked against the
+        // bytes actually written below so a preview is never refused on a guess.
         _ => 0,
     };
     if let Err(e) = bw_state.can_transfer(size) {

@@ -9,7 +9,7 @@ Telegram Drive (Optimized for VPNs) is a local-first desktop/web interface for o
 - Preserve persistent Telegram authentication and local application data across updates. Files are stored on Telegram; local session credentials, caches, and settings stay on the user's device.
 - Minimize network round trips, repeated thumbnail fetches, and avoidable full-file downloads. Respect Telegram rate limits and handle connection instability.
 - Maintain the React/TypeScript/Vite frontend, Rust Axum/Actix backend using Grammers and local SQLite session persistence, and Tauri 2 native Windows desktop shell. Retain the existing browser-based package and local API.
-- AI-powered metadata and image search are future, optional local features. Existing search must remain usable without AI. The proposed AI search approach requires thumbnail and account-scoped cache fixes, verified model licensing, and benchmarks before implementation decisions.
+- AI-powered metadata and image search are future, optional local features. Existing search must remain usable without AI. The thumbnail acquisition and account-scoped cache prerequisites for AI search were implemented in v1.3.0; verified model licensing, a measured prototype, and benchmarks are still required before any AI feature decision.
 
 ## Constraints
 
@@ -24,7 +24,8 @@ Telegram Drive (Optimized for VPNs) is a local-first desktop/web interface for o
 |---|---|---|
 | [Design.md](Design.md) | Original visual workspace design specification | Redesigned workspace released |
 | [IMPLEMENTATION-RESEARCH.md](IMPLEMENTATION-RESEARCH.md) | Frontend redesign, gallery algorithms, VPN data correctness, and verification plan | Research completed; core redesign released in v1.2.0 |
-| [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) | Eagle and open-source alternatives, thumbnail indexing, local models, storage, privacy, evaluation and roadmap | Research completed; implementation and runtime benchmarks pending |
+| [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) | Eagle and open-source alternatives, thumbnail indexing, local models, storage, privacy, evaluation and roadmap | Research completed; thumbnail/cache prerequisites resolved in v1.3.0; model evaluation and runtime benchmarks pending |
+| [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) | Telegram thumbnail variants, cache identity and bounds, listing pagination, and remaining transport costs | Implemented and unit-tested in v1.3.0; live VPN measurements pending |
 
 Update this index when adding or extending research. Document unresolved blockers, experiment conditions, measured results, sources, limitations, and recommendations in the relevant study or a linked issue-specific research document.
 
@@ -32,5 +33,6 @@ Update this index when adding or extending research. Document unresolved blocker
 
 - [README.md](README.md) — features, architecture, installation, and usage
 - [AGENTS.md](AGENTS.md) — mandatory research, engineering, remote-build, release, and GitHub delivery rules
+- [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) — thumbnail acquisition, cache identity and bounds, listing pagination
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [Desktop README](desktop/README.md) — native Windows desktop packaging and application behavior

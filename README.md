@@ -21,7 +21,8 @@ Telegram Drive leverages the Telegram API to allow you to upload, organize, and 
 * **PDF Viewer**: Native in-app PDF preview with zoom, page navigation, and thumbnail sidebar.
 * **Progressive File Loading**: Cursor-based pagination loads files progressively for responsive browsing on high-latency networks.
 * **Drag & Drop**: Intuitive drag-and-drop upload and file management.
-* **Thumbnail Previews & Caching**: Inline thumbnails cached locally for instant reloading.
+* **Keyboard Navigation**: Press `?` for the shortcut reference. Arrow keys move the selection, `Space` previews, `Ctrl+A` selects the visible scope, `Ctrl+F` focuses search, `Esc` backs out, and preview/player arrow keys step through neighbours.
+* **Real Thumbnail Previews & Caching**: Telegram's own 320px thumbnail variants are requested instead of originals, then cached on disk per account and folder inside a bounded 512 MiB store for instant reloading.
 * **Folder Management**: Create private Telegram channels as virtual folders to organize content.
 * **Privacy Focused**: Telegram session data and API keys stay local or on your server. No third-party servers.
 
@@ -193,7 +194,7 @@ The backend server reads configuration from environment variables:
 |----------|-------------|---------|
 | `PORT` | HTTP port for the Axum REST API and web server | `8550` |
 | `STATIC_DIR` | Path to static frontend build directory (`app/dist`) | `../app/dist` (relative to the server working directory; set explicitly for production) |
-| `DATA_DIR` | Base directory for storing `telegram.session`, `session_config.json`, and thumbnail cache | Relative `data/` directory or `/app/data` in Docker |
+| `DATA_DIR` | Base directory for storing `telegram.session`, `session_config.json`, and the `cache/` folder for thumbnails and previews | Relative `data/` directory or `/app/data` in Docker |
 | `RUST_LOG` | Logging filter level (e.g. `info`, `debug`, `app=debug`) | `info` |
 
 ## Local Data and Build Safety

@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.3.0] - 2027-01-02
+
+### Features
+
+- **Real Telegram Thumbnails** - Gallery tiles now request Telegram's own thumbnail variant (largest declared size up to a 320 px box, at most 256 KiB) instead of downloading the original file, and use the inline stripped thumbnail when a message carries one. Media without a usable variant falls back to a file icon rather than transferring the original.
+- **Account-Scoped Bounded Media Cache** - Previews and thumbnails are stored per authenticated account, folder and message inside `<DATA_DIR>/cache/`, written atomically, and evicted oldest-first beyond a 512 MiB budget.
+- **Cursor-Based Listing** - Folder pages after the first continue from the previous page's message cursor, so deep scrolling no longer re-walks the whole history over the VPN. The legacy `offset` parameter still works.
+- **Preview and Player Navigation** - Step to the previous or next file inside image previews and the media player with arrow keys or the new header buttons, including a position counter.
+- **Shortcut Reference** - A keyboard shortcut dialog opens with `?` or the toolbar keyboard button and lists selection, navigation, and action shortcuts.
+- **Transfer Queue Downloads** - Download, bulk download, and "download folder" actions now enqueue into the transfer tray instead of blocking on a modal request.
+
+### Bug Fixes
+
+- Cached media is cleared on logout and by the settings cache action for both previews and thumbnails, so a second account on the same machine cannot read the previous account's files.
+- Preview responses detect the MIME type from file contents, and PDF previews are inlined in browser builds as well as desktop builds.
+- Streaming a photo without a declared byte size no longer computes an invalid range or Content-Length.
+- Deleted and moved files disappear from the gallery immediately instead of reloading the entire folder.
+- The selection action bar stays reachable on 1024–1279 px windows instead of disappearing below 1280 px.
+
+### Security
+
+- The REST server binds to loopback by default; `HOST` must be set explicitly to accept remote clients, and Docker sets it to `0.0.0.0` for containers.
+- A request guard rejects cross-site browser requests to the local API while leaving same-origin pages and native clients unaffected (`ALLOW_CROSS_SITE=1` opts out).
+- Cache paths are derived from sanitized account, peer, message, and variant identifiers and verified to stay inside the cache root.
+
+### Research
+
+- Added [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) covering Telegram thumbnail variants, cache identity and bounds, listing pagination, derived bandwidth estimates, and the remaining transport costs.
+- [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) preconditions were updated: thumbnails and account-scoped caching are resolved, while model evaluation and runtime benchmarks remain open.
+
+
 ## [1.1.9] - 2027-01-01
 
 - Native Tauri 2 Windows desktop window with automatic local backend lifecycle, native file selection, drag-and-drop and tray controls.
