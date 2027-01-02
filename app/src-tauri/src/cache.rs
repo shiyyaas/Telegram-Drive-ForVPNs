@@ -7,7 +7,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 pub const CACHE_ROOT: &str = "cache";
@@ -34,6 +34,10 @@ impl CacheKind {
 pub struct CacheStore {
     root: PathBuf,
     writes: AtomicU64,
+    /// Bytes currently stored, kept in step with disk so the size check does not
+    /// need a directory walk on every write.
+    bytes: AtomicU64,
+    measured: AtomicBool,
 }
 
 fn token(value: &str) -> String {
@@ -70,6 +74,8 @@ impl CacheStore {
         Self {
             root,
             writes: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+            measured: AtomicBool::new(false),
         }
     }
 
@@ -121,13 +127,15 @@ impl CacheStore {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let temp = path.with_extension(format!("part{}-{}", std::process::id(), stamp));
+        self.current_bytes();
+        let temp = path.with_extension(format!("part-{}-{}", std::process::id(), stamp));
+        let replaced = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         fs::write(&temp, bytes)?;
         if let Err(e) = fs::rename(&temp, path) {
             let _ = fs::remove_file(&temp);
             return Err(e);
         }
-        self.note_write();
+        self.record(bytes.len() as u64, replaced);
         Ok(())
     }
 
@@ -140,7 +148,7 @@ impl CacheStore {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        Ok(path.with_extension(format!("part{}-{}", std::process::id(), stamp)))
+        Ok(path.with_extension(format!("part-{}-{}", std::process::id(), stamp)))
     }
 
     /// Move a completed temporary download into its cache entry atomically.
@@ -152,17 +160,50 @@ impl CacheStore {
                 "cache path outside the cache root",
             ));
         }
+        self.current_bytes();
+        let written = fs::metadata(temp).map(|meta| meta.len()).unwrap_or(0);
+        let replaced = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         if let Err(e) = fs::rename(temp, path) {
             let _ = fs::remove_file(temp);
             return Err(e);
         }
-        self.note_write();
+        self.record(written, replaced);
         Ok(())
+    }
+
+    /// Total bytes currently held by the store.
+    pub fn total_bytes(&self) -> u64 {
+        self.current_bytes()
+    }
+
+    fn current_bytes(&self) -> u64 {
+        if !self.measured.swap(true, Ordering::AcqRel) {
+            let mut entries = Vec::new();
+            let total = match collect(&self.root, &mut entries) {
+                Ok(()) => entries.iter().map(|(_, _, size)| *size).sum(),
+                Err(_) => 0,
+            };
+            self.bytes.store(total, Ordering::Release);
+        }
+        self.bytes.load(Ordering::Acquire)
+    }
+
+    fn record(&self, added: u64, removed: u64) {
+        self.current_bytes();
+        if removed > 0 {
+            let _ = self.bytes.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                Some(value.saturating_sub(removed))
+            });
+        }
+        if added > 0 {
+            self.bytes.fetch_add(added, Ordering::AcqRel);
+        }
+        self.note_write();
     }
 
     fn note_write(&self) {
         let writes = self.writes.fetch_add(1, Ordering::Relaxed) + 1;
-        if writes % SWEEP_INTERVAL == 0 {
+        if writes % SWEEP_INTERVAL == 0 && self.current_bytes() > MAX_CACHE_BYTES {
             let _ = self.enforce_limit(MAX_CACHE_BYTES);
         }
     }
@@ -179,28 +220,45 @@ impl CacheStore {
         if kind.is_none() {
             fs::create_dir_all(&self.root)?;
         }
+        self.bytes.store(0, Ordering::Release);
+        self.measured.store(false, Ordering::Release);
         Ok(())
     }
 
     /// Delete the oldest entries until the cache fits in `max_bytes`.
+    ///
+    /// Called only when the tracked total exceeds the budget, so the directory
+    /// walk needed to find the oldest entries stays rare.
     pub fn enforce_limit(&self, max_bytes: u64) -> io::Result<u64> {
+        if self.current_bytes() <= max_bytes {
+            return Ok(self.current_bytes());
+        }
         let mut entries = Vec::new();
         collect(&self.root, &mut entries)?;
         let mut total: u64 = entries.iter().map(|(_, _, size)| *size).sum();
-        if total <= max_bytes {
-            return Ok(total);
-        }
-        entries.sort_by_key(|(modified, _, _)| *modified);
-        for (_, path, size) in entries {
-            if total <= max_bytes {
-                break;
+        if total > max_bytes {
+            entries.sort_by_key(|(modified, _, _)| *modified);
+            for (_, path, size) in entries {
+                if total <= max_bytes {
+                    break;
+                }
+                if fs::remove_file(&path).is_ok() {
+                    total = total.saturating_sub(size);
+                }
             }
-            if fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(size);
-            }
         }
+        self.bytes.store(total, Ordering::Release);
+        self.measured.store(true, Ordering::Release);
         Ok(total)
     }
+}
+
+/// True for an in-flight temporary download, which is neither part of the
+/// stored total nor a candidate for eviction.
+fn is_temporary(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| name.to_string_lossy().contains(".part-"))
+        .unwrap_or(false)
 }
 
 fn collect(dir: &Path, out: &mut Vec<(SystemTime, PathBuf, u64)>) -> io::Result<()> {
@@ -214,6 +272,9 @@ fn collect(dir: &Path, out: &mut Vec<(SystemTime, PathBuf, u64)>) -> io::Result<
         match entry.file_type() {
             Ok(file_type) if file_type.is_dir() => collect(&path, out)?,
             Ok(_) => {
+                if is_temporary(&path) {
+                    continue;
+                }
                 if let Ok(metadata) = entry.metadata() {
                     let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                     out.push((modified, path, metadata.len()));
@@ -331,6 +392,85 @@ mod tests {
         let total = store.enforce_limit(250).unwrap();
         assert!(total <= 250, "cache still holds {} bytes", total);
         assert_eq!(paths.iter().filter(|path| path.exists()).count(), 2);
+    }
+
+    #[test]
+    fn tracked_bytes_follow_writes_replacement_and_clearing() {
+        let dir = TempDir::new("bytes");
+        let store = CacheStore::new(&dir.0);
+        assert_eq!(store.total_bytes(), 0, "empty cache");
+
+        let first = store.path(CacheKind::Thumbnail, Some(1), None, 1, "x", "jpg");
+        let second = store.path(CacheKind::Thumbnail, Some(1), None, 2, "x", "jpg");
+        store.write_atomic(&first, &[0u8; 100]).unwrap();
+        store.write_atomic(&second, &[0u8; 60]).unwrap();
+        assert_eq!(store.total_bytes(), 160);
+
+        // Replacing an entry adjusts the total instead of counting both copies.
+        store.write_atomic(&first, &[0u8; 40]).unwrap();
+        assert_eq!(store.total_bytes(), 100);
+
+        // A new process must rebuild the total from disk.
+        let reopened = CacheStore::new(&dir.0);
+        assert_eq!(reopened.total_bytes(), 100);
+
+        store.clear(None).unwrap();
+        assert_eq!(store.total_bytes(), 0);
+        assert_eq!(
+            CacheStore::new(&dir.0).total_bytes(),
+            0,
+            "clearing resets the measured total"
+        );
+    }
+
+    #[test]
+    fn downloads_committed_from_a_temp_file_are_counted() {
+        let dir = TempDir::new("commit");
+        let store = CacheStore::new(&dir.0);
+        let path = store.path(CacheKind::Preview, Some(3), Some(4), 5, "orig", "mp4");
+        let temp = store.temp_path(&path).unwrap();
+        fs::write(&temp, [7u8; 128]).unwrap();
+        store.commit(&temp, &path).unwrap();
+        assert!(!temp.exists());
+        assert_eq!(store.total_bytes(), 128);
+    }
+
+    #[test]
+    fn limits_are_not_enforced_while_the_cache_fits() {
+        let dir = TempDir::new("under-limit");
+        let store = CacheStore::new(&dir.0);
+        for id in 0..70 {
+            let path = store.path(CacheKind::Thumbnail, Some(1), None, id, "x", "jpg");
+            store.write_atomic(&path, &[1u8; 32]).unwrap();
+        }
+        // 70 writes pass the sweep interval; nothing is removed because the
+        // tracked total stays far below the budget.
+        assert_eq!(store.total_bytes(), 70 * 32);
+        assert!(store
+            .path(CacheKind::Thumbnail, Some(1), None, 0, "x", "jpg")
+            .exists());
+    }
+
+    #[test]
+    fn eviction_never_deletes_an_in_flight_download() {
+        let dir = TempDir::new("inflight");
+        let store = CacheStore::new(&dir.0);
+        for id in 0..3 {
+            let path = store.path(CacheKind::Preview, Some(1), None, id, "orig", "bin");
+            store.write_atomic(&path, &[0u8; 100]).unwrap();
+        }
+        let target = store.path(CacheKind::Preview, Some(1), None, 9, "orig", "bin");
+        let pending = store.temp_path(&target).unwrap();
+        fs::write(&pending, [0u8; 500]).unwrap();
+
+        let total = store.enforce_limit(100).unwrap();
+        assert_eq!(total, 100, "the partial download is not counted");
+        assert!(pending.exists(), "an in-flight download must survive eviction");
+        assert_eq!(
+            store.total_bytes(),
+            100,
+            "the tracked total follows the eviction"
+        );
     }
 
     #[test]
