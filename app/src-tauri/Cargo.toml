@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.3.0"
+version = "1.4.0"
 description = "Headless Web and API Server"
 authors = ["you"]
 edition = "2021"
@@ -26,6 +26,8 @@ grammers-mtsender = { git = "https://github.com/Lonami/grammers", rev = "d07f96f
 grammers-tl-types = { git = "https://github.com/Lonami/grammers", rev = "d07f96f" }
 
 chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+kamadak-exif = "0.6"
 base64 = "0.21"
 log = "0.4"
 env_logger = "0.11"

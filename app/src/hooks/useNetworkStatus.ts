@@ -2,10 +2,10 @@ import { useState, useEffect, useRef } from 'react';
 import { api } from '../services/api';
 
 /**
- * Network detection optimized for high-latency VPN connections
+ * Network detection for slow or high-latency connections
  * 
  * Uses api.isNetworkAvailable which checks Telegram DCs.
- * Adaptive polling: 30s when online, 45s when offline to reduce VPN traffic.
+ * Adaptive polling: 30s when online, 45s when offline to reduce background traffic.
  */
 export function useNetworkStatus() {
     const [isOnline, setIsOnline] = useState(true);

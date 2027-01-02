@@ -1,6 +1,6 @@
 # Telegram Drive Frontend Application
 
-This directory contains the web frontend for **Telegram Drive (Optimized for VPNs)**, built with **React 19**, **TypeScript**, **Vite**, **Tailwind CSS**, and **TanStack Query / Virtual**.
+This directory contains the web frontend for **Telegram Drive**, built with **React 19**, **TypeScript**, **Vite**, **Tailwind CSS**, and **TanStack Query / Virtual**.
 
 ## Key Features & Components
 

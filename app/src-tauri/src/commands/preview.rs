@@ -10,7 +10,7 @@ use crate::commands::AppState;
 use crate::commands::utils::{resolve_peer, current_account_id};
 
 /// Upper bound for a remotely requested thumbnail. Telegram previews are small;
-/// refusing larger candidates keeps bulk galleries cheap on VPN connections.
+/// refusing larger candidates keeps bulk galleries cheap on slow connections.
 const MAX_THUMBNAIL_BYTES: usize = 256 * 1024;
 /// Preferred largest edge for a gallery thumbnail.
 const PREFERRED_THUMBNAIL_EDGE: i32 = 320;

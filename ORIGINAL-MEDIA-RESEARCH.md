@@ -724,20 +724,24 @@ be bounded to one or two decodes at a time, independent of CPU count.
 
 #### 18.1 Application size, measured
 
-Public release assets from the same day give a concrete size comparison:
+The two rows for our own builds come from the **same** workflow
+(`tauri-desktop.yml`, NSIS `*-setup.exe` artifact), because the repository also
+publishes a legacy Inno Setup installer whose size is not comparable:
 
 | Build | Installer | Note |
 |---|---:|---|
-| Ours, v1.3.0 | **6 569 322 B (6.3 MiB)** | Tauri shell plus our Rust backend, no FFmpeg, no libVLC |
+| Ours, v1.3.0 Tauri NSIS | **6 569 213 B (6.26 MiB)** | Baseline: shell plus our Rust backend, no FFmpeg, no libVLC. Rebuilt from `main` with run 53335070503 to get a like-for-like number |
+| Ours, v1.4.0 Tauri NSIS | **6 862 363 B (6.54 MiB)** | Same shell plus `image` and `kamadak-exif` for upload thumbnails: +293 150 B (+4.46 %), artifact of run 53332662372 |
+| Ours, v1.3.0 legacy Inno Setup | 6 569 322 B (6.3 MiB) | Different packaging workflow; listed only so the two numbers are not confused |
 | Upstream v5.0.0, Windows x64 | 37 020 067 B (35.3 MiB) | Bundles the video pipeline that enables fMP4 remux and transcode fallback |
 | Upstream v5.0.0, Debian package | 27 675 426 B | Linux equivalent of the same feature set |
 | Upstream v5.0.0, AppImage | 103 393 784 B | Includes the full runtime |
 
-The 5.6× Windows difference is the price of the media pipeline, not of the file
-manager. This is the key trade-off for older Windows machines on slow VPNs: our
-installer stays small and starts quickly, and we get broad playback only by
-either using the OS codecs through the WebView or by accepting a much larger
-artifact. Any proposal to bundle FFmpeg must state the new installer size and
+The 5.4× Windows difference (37.0 MB against 6.86 MB) is the price of the media
+pipeline, not of the file manager. This is the key trade-off for older Windows
+machines on slow links: our installer stays small and starts quickly, and we get
+broad playback only by either using the OS codecs through the WebView or by
+accepting a much larger artifact. Any proposal to bundle FFmpeg must state the new installer size and
 license obligations before it is accepted.
 
 ### 19. AI search: the prerequisites are now closed (with one exception)

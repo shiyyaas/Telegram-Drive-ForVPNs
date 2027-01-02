@@ -568,7 +568,7 @@ export const FileExplorer = memo(function FileExplorer({
                             Failed to load files
                         </h3>
                         <p className="text-xs text-telegram-subtext max-w-sm mb-4">
-                            {error.message || 'Check your Telegram connection or proxy settings and try again.'}
+                            {error.message || 'Check your connection and try again.'}
                         </p>
                         <button
                             type="button"

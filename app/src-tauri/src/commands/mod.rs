@@ -11,6 +11,8 @@ pub struct AppState {
     pub telegram: TelegramState,
     pub bandwidth: Arc<BandwidthManager>,
     pub cache: Arc<crate::cache::CacheStore>,
+    /// Per-folder locks so two listings cannot overwrite each other's inventory.
+    pub inventory_locks: Arc<crate::inventory::InventoryLocks>,
 }
 
 #[derive(Clone)]

@@ -194,7 +194,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
                             Telegram Drive
                         </h1>
                         <p className="text-xs text-telegram-subtext">
-                            Visual file workspace · VPN-optimized
+                            Local-first file workspace
                         </p>
                     </div>
                 </div>
@@ -289,7 +289,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
 
                             <div className="space-y-1.5">
                                 <label htmlFor="auth-proxy" className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-telegram-subtext">
-                                    SOCKS5 Proxy <span className="normal-case font-normal text-telegram-muted">(optional)</span>
+                                    Proxy (SOCKS5) <span className="normal-case font-normal text-telegram-muted">(optional)</span>
                                 </label>
                                 <div className="relative">
                                     <Globe className="w-4 h-4 text-telegram-subtext absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -303,7 +303,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
                                     />
                                 </div>
                                 <p className="text-[11px] text-telegram-muted">
-                                    Recommended for VPN or restricted-network tunnels.
+                                    Optional. Leave empty to connect directly.
                                 </p>
                             </div>
 
