@@ -64,13 +64,21 @@ jobs:
             armv7-linux-androideabi) TRIPLE=armv7a-linux-androideabi ;;
             x86_64-linux-android) TRIPLE=x86_64-linux-android ;;
           esac
-          UPPER=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          # `cc` looks the compiler up by name, so expose the API-pinned NDK
+          # wrappers under the plain target-triple names it expects.
+          mkdir -p /tmp/ndkbin
+          ln -sf "$TOOLCHAIN/bin/${TRIPLE}${API}-clang" "/tmp/ndkbin/${{ matrix.target }}-clang"
+          ln -sf "$TOOLCHAIN/bin/${TRIPLE}${API}-clang++" "/tmp/ndkbin/${{ matrix.target }}-clang++"
+          ln -sf "$TOOLCHAIN/bin/llvm-ar" "/tmp/ndkbin/${{ matrix.target }}-ar"
           {
-            echo "CC_${UPPER}=$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
-            echo "AR_${UPPER}=$TOOLCHAIN/bin/llvm-ar"
-            echo "CARGO_TARGET_${UPPER}_LINKER=$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
+            echo "PATH=/tmp/ndkbin:$TOOLCHAIN/bin:$PATH"
+            echo "CC=$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
+            echo "CXX=$TOOLCHAIN/bin/${TRIPLE}${API}-clang++"
+            echo "AR=$TOOLCHAIN/bin/llvm-ar"
+            echo "CARGO_TARGET_$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')_LINKER=$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
           } >> "$GITHUB_ENV"
-          echo "Cross-compiling for ${{ matrix.target }} (API $API)"
+          echo "Cross-compiling for ${{ matrix.target }} with NDK $(basename "$NDK") (API $API)"
+          "$TOOLCHAIN/bin/${TRIPLE}${API}-clang" --version | head -1
 
       - name: Build mobile core spike
         id: spike
