@@ -1,0 +1,114 @@
+name: Research media probe
+
+# Measurement harness for the original-media thumbnail, metadata and preview study
+# (ORIGINAL-MEDIA-RESEARCH.md). It is research tooling only: nothing here is
+# shipped with the application, and every fixture is generated from synthetic
+# pixels or an FFmpeg test pattern.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'research/media-probe/**'
+      - '.github/workflows/research-media.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            research/media-probe/target
+          key: media-probe-${{ runner.os }}-${{ hashFiles('research/media-probe/Cargo.lock') }}
+
+      - name: Build probe
+        working-directory: research/media-probe
+        run: cargo build --release --locked
+
+      - name: Generate synthetic fixtures
+        working-directory: research/media-probe
+        shell: bash
+        run: |
+          mkdir -p fixtures
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./target/release/media-probe.exe fixture --dir fixtures
+          else
+            ./target/release/media-probe fixture --dir fixtures
+          fi
+
+      - name: Generate video fixtures
+        working-directory: research/media-probe
+        shell: bash
+        run: |
+          mkdir -p fixtures
+          run() { if [ "$RUNNER_OS" = "Windows" ]; then ffmpeg.exe -hide_banner -loglevel error "$@"; else ffmpeg -hide_banner -loglevel error "$@"; fi; }
+          run -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y fixtures/video-faststart.mp4
+          run -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -y fixtures/video-moov-end.mp4
+          run -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -f lavfi -i sine=frequency=440:sample_rate=48000 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest -y fixtures/video-audio.mp4
+
+      - name: Measure
+        working-directory: research/media-probe
+        shell: bash
+        run: |
+          BIN=./target/release/media-probe
+          if [ "$RUNNER_OS" = "Windows" ]; then BIN=./target/release/media-probe.exe; fi
+          : > results.jsonl
+          {
+            echo "os=$RUNNER_OS"
+            uname -a || true
+            (command -v nproc >/dev/null && nproc) || echo "cpus=unknown"
+            rustc --version
+            cat /proc/meminfo | head -1 || true
+          } | tee env.txt
+          for f in fixtures/photo-12mp.jpg fixtures/photo-24mp.jpg; do
+            for method in full scaled stream; do
+              $BIN jpeg-thumb --file "$f" --edge 320 --method "$method" --iters 5 | tee -a results.jsonl
+            done
+            $BIN exif --file "$f" --iters 20 | tee -a results.jsonl
+          done
+          for f in fixtures/video-*.mp4; do
+            $BIN container --file "$f" | tee -a results.jsonl
+          done
+          $BIN container --file fixtures/video-moov-end.mp4 --prefix 32768 | tee -a results.jsonl
+
+      - name: Summarise
+        working-directory: research/media-probe
+        shell: bash
+        run: |
+          {
+            echo "### media-probe on $RUNNER_OS"
+            echo '```'
+            cat env.txt
+            echo '```'
+            echo '```json'
+            cat results.jsonl
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -la fixtures
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: media-probe-${{ matrix.os }}
+          path: |
+            research/media-probe/results.jsonl
+            research/media-probe/env.txt
+          if-no-files-found: error
