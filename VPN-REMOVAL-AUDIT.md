@@ -106,8 +106,11 @@ hotspots.
 - `pnpm build` and `pnpm test` in `app/` must pass with no remaining VPN strings
   in the built UI (checked by grepping the build output).
 - `cargo test --locked` and `cargo build --locked --release` in `app/src-tauri/`.
-- A grep for `VPN`/`China` must return only historical documents (changelog,
-  release notes, research) and this audit.
+- A grep for `VPN`/`China` over `app/src` and `app/src-tauri/src` must return
+  nothing. The check is scoped to product code and user-visible strings: it
+  deliberately exempts this audit, the changelog and release notes (history), the
+  research corpus (which discusses the old framing), the repository URL and the
+  `TelegramDriveForVPNs.png` asset filename, and the installer `AppId`.
 - The Windows packaging workflow must produce the same artifact names.
 
 ## 7. Remaining work

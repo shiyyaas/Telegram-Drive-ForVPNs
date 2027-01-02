@@ -5,9 +5,12 @@
 //! the stored high-water ID), so a newer upload can never hide behind a stale
 //! cache, while an unchanged folder costs at most one metadata request.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
 
 use crate::transfer::atomic_write;
 
@@ -61,17 +64,22 @@ impl Inventory {
 /// Newest first, de-duplicated by message ID, high-water mark advanced to the
 /// highest ID seen. Returns how many items were actually new.
 pub fn merge_head(inventory: &mut Inventory, incoming: Vec<InventoryItem>) -> usize {
+    // One index and one sort for the whole batch: a per-item linear scan made an
+    // initial walk of a large folder quadratic.
+    let mut seen: HashSet<i32> = inventory.items.iter().map(|item| item.id).collect();
     let mut added = 0;
     for item in incoming {
         if item.id > inventory.highest_id {
             inventory.highest_id = item.id;
         }
-        if !inventory.items.iter().any(|existing| existing.id == item.id) {
+        if seen.insert(item.id) {
             inventory.items.push(item);
             added += 1;
         }
     }
-    inventory.items.sort_by(|a, b| b.id.cmp(&a.id));
+    if added > 0 {
+        inventory.items.sort_by(|a, b| b.id.cmp(&a.id));
+    }
     added
 }
 
@@ -93,8 +101,12 @@ pub fn insert_item(inventory: &mut Inventory, item: InventoryItem) {
         inventory.highest_id = item.id;
     }
     inventory.items.retain(|existing| existing.id != item.id);
-    inventory.items.push(item);
-    inventory.items.sort_by(|a, b| b.id.cmp(&a.id));
+    // Items are kept newest-first, so the insertion point is a binary search
+    // instead of a re-sort of the whole vector.
+    let position = inventory
+        .items
+        .partition_point(|existing| existing.id > item.id);
+    inventory.items.insert(position, item);
 }
 
 /// Removes items by message ID and reports how many were present.
@@ -102,6 +114,37 @@ pub fn remove_items(inventory: &mut Inventory, ids: &[i32]) -> usize {
     let before = inventory.items.len();
     inventory.items.retain(|item| !ids.contains(&item.id));
     before - inventory.items.len()
+}
+
+/// Serializes the read-modify-write cycle of one inventory file.
+///
+/// Two handlers listing the same folder used to load the same snapshot and the
+/// second save silently discarded the first one's new items. The lock is per
+/// (account, folder), so different folders still proceed in parallel.
+pub struct InventoryLocks {
+    inner: Mutex<std::collections::HashMap<(i64, Option<i64>), Arc<Mutex<()>>>>,
+}
+
+impl InventoryLocks {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    pub async fn for_folder(&self, account: i64, folder: Option<i64>) -> Arc<Mutex<()>> {
+        let mut guard = self.inner.lock().await;
+        guard
+            .entry((account, folder))
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+}
+
+impl Default for InventoryLocks {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Disk-backed store: one JSON file per (account, folder).
@@ -272,14 +315,25 @@ mod tests {
             served += items.len();
         }
         let elapsed = start.elapsed();
+        // Printed rather than asserted: this is a cost report, and a wall-clock
+        // threshold would fail on a loaded CI host for reasons unrelated to the code.
         println!("served {} items from a 5000-item inventory in {:?}", served, elapsed);
 
         assert_eq!(served, 2_000);
-        assert!(
-            elapsed < std::time::Duration::from_millis(50),
-            "paging must stay far below network cost, took {:?}",
-            elapsed
-        );
+    }
+
+    #[test]
+    fn merging_a_large_batch_stays_linear() {
+        let mut inventory = Inventory::new(None);
+        merge_head(&mut inventory, (1..=2_000).rev().map(|i| item(i, "a")).collect());
+
+        let start = std::time::Instant::now();
+        let added = merge_head(&mut inventory, (1..=2_000).rev().map(|i| item(i, "a")).collect());
+        println!("re-merged 2000 duplicates in {:?}", start.elapsed());
+
+        assert_eq!(added, 0);
+        assert_eq!(inventory.items.len(), 2_000);
+        assert!(inventory.items[0].id > inventory.items[1].id);
     }
 
     #[test]

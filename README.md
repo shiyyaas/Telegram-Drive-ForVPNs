@@ -38,8 +38,8 @@ The backend and frontend are tuned for the high latency, packet loss and connect
 * **Direct Message Fetching**: Replaced O(n) message iteration with targeted `get_messages_by_id` calls for instant file downloads and thumbnail generation.
 * **Adaptive Polling**: Frontend network polling scales intelligently (30s to 45s) to reduce unnecessary background traffic while keeping UI state current.
 * **Resilient Authentication**: Initial connections and session verification include retry loops to prevent accidental logouts on temporary network drops.
-* **Local Inventory**: Folder listings are cached per account and updated by reading only new messages, so revisiting a folder no longer re-reads its whole Telegram history.
-* **Atomic, Resumable Downloads**: Transfers land in a partial file, resume at chunk boundaries, and are size-verified before they are moved into place, so an interrupted download never leaves a truncated file that looks complete.
+* **Local Inventory**: Folder listings are cached per account and folder, and a revisit reads only the messages above the stored high-water mark instead of walking the whole history. One short head request still runs, so the page slice is local but the cache cannot go stale on new uploads.
+* **Atomic, Resumable Downloads**: Transfers land in a partial file, resume at 512 KiB chunk boundaries, and are size-verified before publication. The final move is a same-volume rename, or a copy to a staging file beside the destination followed by a rename, so an interrupted transfer never leaves a truncated file that looks complete.
 
 ## Screenshots
 

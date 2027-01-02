@@ -6,7 +6,7 @@
 //! a truncated file that looks complete.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// Telegram serves files in chunks; a resume must land on a chunk boundary.
@@ -52,20 +52,34 @@ pub fn partial_path(root: &Path, account: Option<i64>, folder: Option<i64>, mess
         .join(format!("{}.part", message_id))
 }
 
-/// Truncates an existing partial to `keep_bytes` and opens it for appending.
+/// Truncates an existing partial to `keep_bytes` and opens it for appending at
+/// that offset.
+///
+/// `set_len` does not move the file cursor, so the seek is not optional: without
+/// it the next chunk would be written at offset 0 and silently overwrite the
+/// bytes the resume was meant to keep.
 pub fn open_partial_for_resume(path: &Path, keep_bytes: u64) -> io::Result<File> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
+    let mut file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
     file.set_len(keep_bytes)?;
+    file.seek(SeekFrom::Start(keep_bytes))?;
     Ok(file)
 }
 
-/// Appends `bytes` and flushes, so an abrupt shutdown keeps what was written.
+/// Appends `bytes` and flushes them to the operating system.
+///
+/// `flush` is not a durability barrier on its own; [`sync_partial`] is called
+/// before a transfer is verified so at least the completed file is on disk.
 pub fn append_chunk(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.flush()
+}
+
+/// Flushes the partial's data to disk before it is verified and published.
+pub fn sync_partial(file: &mut File) -> io::Result<()> {
+    file.sync_data()
 }
 
 /// Removes a partial file if it exists.
@@ -88,49 +102,75 @@ pub fn verify_size(actual: u64, declared: Option<u64>) -> Result<(), String> {
 }
 
 /// Moves a finished partial into place, replacing any previous file.
+///
+/// A same-volume rename replaces the destination in one step (Rust's
+/// `fs::rename` uses `MoveFileEx` with replace semantics on Windows), so there is
+/// no window in which the destination is missing. Across volumes the bytes are
+/// copied to a temporary file *in the destination directory* and renamed from
+/// there, which keeps the final step atomic as well.
 pub fn publish(partial: &Path, destination: &Path) -> Result<(), String> {
     if let Some(parent) = destination.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {}", parent.display(), e))?;
         }
     }
-    if destination.exists() {
-        // Windows rename fails on an existing destination; the replacement is
-        // deliberate, because the user asked for this download to that path.
-        fs::remove_file(destination)
-            .map_err(|e| format!("Cannot replace {}: {}", destination.display(), e))?;
+
+    if fs::rename(partial, destination).is_ok() {
+        return Ok(());
     }
-    match fs::rename(partial, destination) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Different volumes cannot be renamed across; copy then remove.
-            fs::copy(partial, destination)
-                .map_err(|e| format!("Cannot write {}: {}", destination.display(), e))?;
-            let _ = fs::remove_file(partial);
-            Ok(())
-        }
+
+    let staging = staging_path(destination);
+    copy_verified(partial, &staging)?;
+    fs::rename(&staging, destination).map_err(|e| {
+        let _ = fs::remove_file(&staging);
+        format!("Cannot replace {}: {}", destination.display(), e)
+    })?;
+    let _ = fs::remove_file(partial);
+    Ok(())
+}
+
+/// Temporary name used for a cross-volume publication, next to the destination.
+fn staging_path(destination: &Path) -> PathBuf {
+    let name = destination
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+    destination.with_file_name(format!(".{}.{}.tdpart", name, std::process::id()))
+}
+
+fn copy_verified(source: &Path, staging: &Path) -> Result<(), String> {
+    fs::copy(source, staging)
+        .map_err(|e| format!("Cannot copy to {}: {}", staging.display(), e))?;
+    let copied = fs::metadata(staging).map(|m| m.len()).unwrap_or(0);
+    let expected = fs::metadata(source).map(|m| m.len()).unwrap_or(0);
+    if copied != expected {
+        let _ = fs::remove_file(staging);
+        return Err(format!(
+            "Copy to {} is incomplete: {} of {} bytes",
+            staging.display(),
+            copied,
+            expected
+        ));
     }
+    Ok(())
 }
 
 /// Writes `bytes` to `path` atomically: temporary file in the same directory,
-/// then rename. Readers never observe a half-written file.
+/// then a single rename. The previous file stays in place until the new one is
+/// committed, so a crash cannot leave the path empty.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("json")
-    ));
+    let tmp = staging_path(path);
     {
         let mut file = File::create(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
     }
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
-    fs::rename(&tmp, path)
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
 }
 
 #[cfg(test)]
@@ -179,6 +219,47 @@ mod tests {
     }
 
     #[test]
+    fn resume_appends_after_the_retained_bytes() {
+        let dir = std::env::temp_dir().join(format!("td-resume-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let partial = dir.join("x.part");
+        fs::write(&partial, vec![1u8; TRANSFER_CHUNK_SIZE + 100]).unwrap();
+
+        let point = resume_point(fs::metadata(&partial).unwrap().len(), TRANSFER_CHUNK_SIZE);
+        let mut file = open_partial_for_resume(&partial, point.keep_bytes).unwrap();
+        append_chunk(&mut file, &[2u8; 10]).unwrap();
+        sync_partial(&mut file).unwrap();
+        drop(file);
+
+        let bytes = fs::read(&partial).unwrap();
+        assert_eq!(bytes.len(), TRANSFER_CHUNK_SIZE + 10);
+        assert!(
+            bytes[..TRANSFER_CHUNK_SIZE].iter().all(|b| *b == 1),
+            "retained chunks must not be overwritten"
+        );
+        assert!(bytes[TRANSFER_CHUNK_SIZE..].iter().all(|b| *b == 2));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_keeps_the_destination_until_the_replacement_is_ready() {
+        let dir = std::env::temp_dir().join(format!("td-publish-gap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let partial = dir.join("ready.part");
+        let dest = dir.join("out.bin");
+        fs::write(&dest, b"old").unwrap();
+        fs::write(&partial, b"new").unwrap();
+
+        publish(&partial, &dest).unwrap();
+
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        assert!(!staging_path(&dest).exists(), "staging file must be cleaned up");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn publish_replaces_an_existing_destination() {
         let dir = std::env::temp_dir().join(format!("td-publish-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
@@ -205,7 +286,7 @@ mod tests {
         atomic_write(&path, b"{\"a\":1}").unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"{\"a\":1}");
-        assert!(!path.with_extension("json.tmp").exists());
+        assert!(!staging_path(&path).exists(), "temporary file must be gone");
         let _ = fs::remove_dir_all(&dir);
     }
 }

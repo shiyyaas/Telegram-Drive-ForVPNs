@@ -18,8 +18,9 @@
 
 ## 1. The measured problem
 
-`cmd_get_files` in `app/src-tauri/src/commands/fs.rs` builds every page straight
-from `client.iter_messages(&peer)`. Consequences, all visible in our code:
+**Baseline (v1.3.0).** `cmd_get_files` in `app/src-tauri/src/commands/fs.rs` built
+every page straight from `client.iter_messages(&peer)`. Consequences, all visible
+in the code at that time:
 
 - Leaving a folder and coming back re-issues the same `messages.getHistory`
   calls. A user browsing twenty folders re-reads twenty histories.
@@ -45,10 +46,12 @@ budget that uploads and downloads also need.
 | Immich | Local Postgres catalog with incremental asset sync and change detection | Server-grade; far too heavy for a desktop file manager |
 | Eagle | Local SQLite library with thumbnails on disk | Right shape for a desktop app |
 
-We cannot adopt upstream's SQLite design directly: the licence analysis in
-[TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#10-licences-what-we-may-and-may-not-reuse)
-forbids copying GPL code, and adding `rusqlite` plus migrations to a 6 MiB
-installer is a larger change than the problem requires today.
+We cannot adopt upstream's SQLite design directly. Upstream is GPL-3.0, so reusing
+its code would put this project under GPL-3.0's distribution obligations, which
+the owner has not chosen; the analysis is in
+[TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#10-licences-what-we-may-and-may-not-reuse).
+Adding `rusqlite` plus migrations to a 6 MiB installer is also a larger change
+than the problem requires today.
 
 ## 3. Options for us
 
@@ -101,10 +104,16 @@ Behaviour of `GET /api/files`:
    folder that contains service messages. The walk stops after 20 batches of 200
    messages per call and reports `has_more`, so one slow folder cannot hold a
    request open indefinitely.
-4. Serve pages from the array: `items[offset .. offset+limit]`, `has_more`,
-   `next_offset`, `next_cursor` = the last served ID. The HTTP contract does not
-   change, so the frontend needs no rewrite.
-5. Save atomically (temp file plus rename) and never on a read failure.
+4. Serve pages from the array: `items[start .. start+limit]`, `has_more`,
+   `next_offset`, `next_cursor` = the last served ID. `start` is the offset, or
+   the position of the caller's `next_cursor` when one is supplied, so an upload
+   between two requests cannot duplicate or skip a page. The HTTP contract does
+   not change, so the frontend needed no rewrite.
+5. Save atomically (staging file plus one rename) and never on a read failure.
+6. Serialize the read-modify-write per (account, folder) with a lock, so two
+   listings cannot overwrite each other's fetched items.
+7. If the account ID cannot be resolved, skip the inventory entirely and serve
+   from Telegram: no shared bucket, and nothing persisted.
 
 Mutations keep the inventory honest without a full rebuild:
 
@@ -121,12 +130,18 @@ Mutations keep the inventory honest without a full rebuild:
 
 What we fix now, inside the download path:
 
-- Bytes land in a **partial file** (`partial/<account>/<folder>/<message>.part`).
-- Download resumes from the partial on retry, at 512 KiB chunk boundaries.
+- Bytes land in a **partial file**
+  (`<DATA_DIR>/transfers/partial/<account>/<folder>/<message>.part`).
+- Download resumes from the partial on retry, at 512 KiB chunk boundaries. The
+  open path truncates to the retained length **and seeks to it**: `set_len` alone
+  leaves the cursor at zero, which would rewrite the retained bytes.
 - The file is published only after the byte count matches Telegram's declared
-  size, via a rename in the same directory.
-- Cancelling or failing leaves the partial in place for a later resume, never a
-  truncated file at the destination.
+  size and the data is flushed. Publication is a same-volume rename, or — across
+  volumes — a copy into a staging file beside the destination followed by a
+  rename, so the destination is never missing or half-written.
+- A network or write failure leaves the partial in place and reports its path. A
+  size mismatch instead deletes it: those bytes are known to be wrong, so
+  resuming from them would publish corruption.
 
 What we deliberately do not build yet:
 
@@ -138,22 +153,32 @@ What we deliberately do not build yet:
 ## 6. Correctness rules
 
 1. The inventory is a cache with a delta check, never the source of truth for a
-   destructive action. Deletes still verify the message exists and belongs to a
-   Drive-managed source.
+   destructive action. A delete first fetches the message from the named folder
+   and returns 404 when it is not there, so a stale or forged ID cannot remove an
+   unrelated message. It does not additionally prove the channel is
+   Drive-managed; that check lives in the folder resolution the request already
+   went through.
 2. Composite identity is `(source folder, message id)`; inventories are keyed by
    the same pair, so a message moving between folders cannot collide.
-3. A stale inventory can never hide a newer message: catch-up always reads above
-   `highest_id` before serving.
+3. A stale inventory can never hide a newer message: catch-up reads above
+   `highest_id` before serving, and continues until it reaches the previous mark
+   instead of stopping after one batch. More than 2 000 new messages triggers a
+   full rebuild, because advancing the mark over unread messages would drop them.
 4. A corrupt inventory is rebuilt, and a rebuild never blocks the request beyond
    the normal `getHistory` cost.
-5. Account scoping protects privacy: another account's inventory is never read.
+5. Account scoping protects privacy: another account's inventory is never read,
+   and an unresolved account disables the cache instead of falling back to a
+   shared bucket.
+6. Removals made outside this application are not detected by the head check.
+   They surface after `?refresh=1` or a folder rebuild; a TTL sweep was rejected
+   as too expensive for the benefit (it would need a verifying pass per folder).
 
 ## 7. Acceptance criteria and status
 
 | Criterion | Status | Evidence |
 |---|---|---|
 | Browsing an unchanged folder needs one catch-up request, or zero | Implemented, **not measured live** | Requires a Telegram account; the code path reads `limit(200)` above `highest_id` |
-| A page of 200 items is served without network access | Implemented and unit-tested | `serving_a_page_from_a_large_inventory_is_cheap`: 2 000 items from a 5 000-item inventory in 439.53 µs (debug build, this machine) |
+| A page slice comes from the inventory, not from a history walk | Implemented and unit-tested | `serving_a_page_from_a_large_inventory_is_cheap`: 2 000 items from a 5 000-item inventory in 439.53 µs (debug build, this machine). One bounded head request still runs per listing |
 | Uploads, deletes and moves appear on the next load | Implemented, **not measured live** | `insert_item`, `remove_items`, target invalidation |
 | Existing data directories keep working | Implemented | Additive `inventory/`, `transfers/`, `tmp/` directories only |
 | The inventory file is never partially written | Implemented and unit-tested | `atomic_write_leaves_previous_content_on_success_only` |

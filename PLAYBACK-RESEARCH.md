@@ -54,9 +54,14 @@ In practice on Windows that means:
 | MKV container | Not supported as a container by Chromium, even if the codecs inside are supported | High |
 | AC-3 / E-AC-3 / DTS audio | Usually fails on Windows without extra codecs | Medium — depends on the audio stack |
 
-Measured project fact from the fixture work: our probe already parses `moov` and
-`mdat` offsets, so we can *detect* the two hard cases (HEVC and `moov`-at-end)
-before the user presses play, instead of showing a broken player.
+Two hard cases remain undetectable in the shipping build. Our committed probe
+(`app/src-tauri/src/media_meta.rs`) walks the MP4 box tree just far enough to read
+`mvhd` duration and `tkhd` dimensions. It does not inspect the codec (`stsd`) and
+does not record where `moov` sits, and it only runs on a **local file** during
+upload — it is not wired into the player, which streams through the Rust server
+and reports only a generic `onError`. Detecting HEVC or a tail `moov` before
+playback would need a bounded metadata read of a message's bytes plus a
+capability check in the frontend; both are future work, not shipped behaviour.
 
 **Implication:** "plays in the browser" is not a property of the file alone.
 Any playback decision must be made per device with a runtime capability check,
@@ -78,9 +83,11 @@ Two measurable improvements exist without changing the player:
    Either a pure-Rust MP4 remux (rewrite `moov` before `mdat`, adjust `stco`/`co64`
    offsets, no codec work) or an FFmpeg stream-copy like the upstream project.
 
-The second is the only one that changes *whether* playback can start at all, so
-it is the change worth its complexity. The first is a tuning knob to revisit
-after real measurements.
+Neither changes *whether* playback is possible. The second changes how long it
+takes to start: a tail `moov` forces the player to read the end of the file
+before it can seek, which our range-capable server allows but only after extra
+round trips. It is therefore a startup-latency fix, not a playback-enabling fix,
+and the first is a tuning knob to revisit after real measurements.
 
 ## 4. Hardware acceleration
 

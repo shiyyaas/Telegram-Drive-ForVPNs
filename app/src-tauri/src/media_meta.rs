@@ -21,6 +21,10 @@ pub const THUMB_QUALITY: u8 = 75;
 /// Images above this size are not decoded; the cost outweighs the benefit and
 /// the user is waiting for the upload to start.
 pub const MAX_PROBE_BYTES: u64 = 64 * 1024 * 1024;
+/// Pixels above this count are refused before decoding. The compressed-size cap
+/// alone cannot stop a decompression bomb: a small PNG can declare huge
+/// dimensions, and a full decode would allocate width × height × 4 bytes.
+pub const MAX_PROBE_PIXELS: u64 = 80_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
@@ -71,6 +75,13 @@ pub fn mime_for_extension(extension: &str) -> Option<&'static str> {
     }
 }
 
+/// Formats this build can actually decode. `image` is compiled with JPEG and PNG
+/// only, so GIF, WebP and HEIC keep their display kind but are not probed: asking
+/// the decoder for them would waste time and always fail.
+pub fn is_decodable_image(extension: &str) -> bool {
+    matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
+}
+
 pub fn kind_for_extension(extension: &str) -> MediaKind {
     match mime_for_extension(extension) {
         Some(mime) if mime.starts_with("image/") => MediaKind::Image,
@@ -78,6 +89,15 @@ pub fn kind_for_extension(extension: &str) -> MediaKind {
         Some(mime) if mime.starts_with("audio/") => MediaKind::Audio,
         _ => MediaKind::Other,
     }
+}
+
+/// Reads width × height from the image header without decoding pixel data.
+pub fn declared_pixels(bytes: &[u8]) -> Option<u64> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (width, height) = reader.into_dimensions().ok()?;
+    Some(width as u64 * height as u64)
 }
 
 /// Reads the EXIF orientation tag without decoding the image.
@@ -105,6 +125,15 @@ pub fn thumbnail_from_image_bytes(
     max_edge: u32,
     quality: u8,
 ) -> Result<(Vec<u8>, u32, u32), String> {
+    let declared = declared_pixels(bytes)
+        .ok_or_else(|| "Cannot read image dimensions".to_string())?;
+    if declared as u64 > MAX_PROBE_PIXELS {
+        return Err(format!(
+            "Image declares {} pixels, above the {} pixel probe limit",
+            declared, MAX_PROBE_PIXELS
+        ));
+    }
+
     let decoded = image::load_from_memory(bytes).map_err(|e| format!("Cannot decode image: {}", e))?;
     let oriented = apply_orientation(decoded, exif_orientation(bytes));
 
@@ -216,8 +245,16 @@ fn walk_boxes<R: Read + Seek>(
             b"tkhd" => {
                 let mut payload = vec![0u8; 92];
                 let read = read_up_to(reader, &mut payload);
+                // Audio tracks carry 0×0. Keep the largest area seen so a video
+                // track followed by an audio track still reports real dimensions.
                 if let Some((w, h)) = parse_tkhd(&payload[..read]) {
-                    *dimensions = Some((w, h));
+                    if w > 0 && h > 0 {
+                        let area = w as u64 * h as u64;
+                        let current = dimensions.map(|(cw, ch)| cw as u64 * ch as u64).unwrap_or(0);
+                        if area > current {
+                            *dimensions = Some((w, h));
+                        }
+                    }
                 }
             }
             _ => {}
@@ -298,6 +335,15 @@ pub fn probe_file(path: &Path) -> MediaProbe {
         Err(_) => return probe,
     };
 
+    if kind == MediaKind::Image && !is_decodable_image(&extension) {
+        log::debug!(
+            "No thumbnail for {}: this build decodes JPEG and PNG only",
+            path.display()
+        );
+        probe.kind = Some(MediaKind::Other);
+        return probe;
+    }
+
     match kind {
         MediaKind::Image => {
             if metadata.len() > MAX_PROBE_BYTES {
@@ -347,19 +393,27 @@ pub fn document_attributes(name: &str, probe: &MediaProbe) -> Vec<tl::enums::Doc
     })];
 
     match probe.kind {
-        Some(MediaKind::Video) => attributes.push(tl::enums::DocumentAttribute::Video(
-            tl::types::DocumentAttributeVideo {
-                round_message: false,
-                supports_streaming: true,
-                nosound: false,
-                duration: probe.duration.unwrap_or(0.0),
-                w: probe.width.unwrap_or(0) as i32,
-                h: probe.height.unwrap_or(0) as i32,
-                preload_prefix_size: None,
-                video_start_ts: None,
-                video_codec: None,
-            },
-        )),
+        // Without real dimensions and duration the attribute would be a lie;
+        // WebM, MKV and unreadable MP4 files stay plain documents.
+        Some(MediaKind::Video)
+            if probe.width.unwrap_or(0) > 0
+                && probe.height.unwrap_or(0) > 0
+                && probe.duration.unwrap_or(0.0) > 0.0 =>
+        {
+            attributes.push(tl::enums::DocumentAttribute::Video(
+                tl::types::DocumentAttributeVideo {
+                    round_message: false,
+                    supports_streaming: true,
+                    nosound: false,
+                    duration: probe.duration.unwrap_or(0.0),
+                    w: probe.width.unwrap_or(0) as i32,
+                    h: probe.height.unwrap_or(0) as i32,
+                    preload_prefix_size: None,
+                    video_start_ts: None,
+                    video_codec: None,
+                },
+            ))
+        }
         Some(MediaKind::Image) => {
             if let (Some(width), Some(height)) = (probe.width, probe.height) {
                 attributes.push(tl::enums::DocumentAttribute::ImageSize(
@@ -378,6 +432,7 @@ pub fn document_attributes(name: &str, probe: &MediaProbe) -> Vec<tl::enums::Doc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageEncoder;
 
     fn tiny_jpeg(width: u32, height: u32) -> Vec<u8> {
         let image = image::RgbImage::from_fn(width, height, |x, y| {
@@ -468,6 +523,107 @@ mod tests {
     fn non_mp4_data_is_rejected_without_panicking() {
         assert!(mp4_info(&mut std::io::Cursor::new(b"hello world".to_vec())).is_none());
         assert!(mp4_info(&mut std::io::Cursor::new(Vec::<u8>::new())).is_none());
+    }
+
+    #[test]
+    fn video_attribute_requires_real_metadata() {
+        let probe = MediaProbe {
+            kind: Some(MediaKind::Video),
+            width: Some(0),
+            height: Some(0),
+            duration: Some(0.0),
+            ..Default::default()
+        };
+        let attributes = document_attributes("clip.webm", &probe);
+        assert!(
+            !attributes
+                .iter()
+                .any(|a| matches!(a, tl::enums::DocumentAttribute::Video(_))),
+            "unknown video dimensions must not produce a streamable attribute"
+        );
+    }
+
+    #[test]
+    fn audio_track_dimensions_do_not_replace_video_dimensions() {
+        fn boxed(name: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(&((payload.len() + 8) as u32).to_be_bytes());
+            out.extend_from_slice(name);
+            out.extend_from_slice(payload);
+            out
+        }
+        fn tkhd(width: u32, height: u32) -> Vec<u8> {
+            let mut payload = vec![0u8; 84];
+            payload[76..80].copy_from_slice(&(width << 16).to_be_bytes());
+            payload[80..84].copy_from_slice(&(height << 16).to_be_bytes());
+            boxed(b"tkhd", &payload)
+        }
+
+        let mut mvhd = vec![0u8; 20];
+        mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&2000u32.to_be_bytes());
+
+        let mut moov = boxed(b"mvhd", &mvhd);
+        moov.extend_from_slice(&boxed(b"trak", &tkhd(1280, 720)));
+        moov.extend_from_slice(&boxed(b"trak", &tkhd(0, 0)));
+
+        let mut file = boxed(b"ftyp", b"isom");
+        file.extend_from_slice(&boxed(b"moov", &moov));
+
+        let info = mp4_info(&mut std::io::Cursor::new(file)).expect("mp4 must parse");
+        assert_eq!((info.width, info.height), (1280, 720));
+        assert!((info.duration - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn decompression_bombs_are_refused_before_decoding() {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for byte in bytes {
+                crc ^= *byte as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+
+        // Start from a real encoded PNG so the chunk layout and CRCs are genuine.
+        let mut png = tiny_jpeg(64, 48);
+        {
+            let image = image::RgbImage::from_pixel(64, 48, image::Rgb([10, 20, 30]));
+            let mut out = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut out)
+                .write_image(image.as_raw(), 64, 48, image::ExtendedColorType::Rgb8)
+                .unwrap();
+            png = out;
+        }
+        assert_eq!(declared_pixels(&png), Some(64 * 48));
+
+        // Patch the IHDR canvas to 30 000 × 30 000 (900 M pixels) and fix its CRC,
+        // so only the pixel-count guard can reject it.
+        let ihdr_at = 8 + 4; // signature + length
+        assert_eq!(&png[ihdr_at..ihdr_at + 4], b"IHDR");
+        png[ihdr_at + 4..ihdr_at + 8].copy_from_slice(&30_000u32.to_be_bytes());
+        png[ihdr_at + 8..ihdr_at + 12].copy_from_slice(&30_000u32.to_be_bytes());
+        let crc = crc32(&png[ihdr_at..ihdr_at + 4 + 13]);
+        png[ihdr_at + 4 + 13..ihdr_at + 4 + 17].copy_from_slice(&crc.to_be_bytes());
+
+        assert_eq!(declared_pixels(&png), Some(900_000_000));
+        let error = thumbnail_from_image_bytes(&png, THUMB_MAX_EDGE, THUMB_QUALITY)
+            .expect_err("a 900 M pixel image must be refused");
+        assert!(error.contains("probe limit"), "unexpected error: {}", error);
+    }
+
+    #[test]
+    fn unsupported_image_formats_are_not_probed() {
+        assert!(is_decodable_image("jpg"));
+        assert!(is_decodable_image("PNG"));
+        assert!(!is_decodable_image("webp"));
+        assert!(!is_decodable_image("heic"));
+        // The display kind still says image, so the gallery keeps its icon.
+        assert_eq!(kind_for_extension("heic"), MediaKind::Image);
     }
 
     #[test]

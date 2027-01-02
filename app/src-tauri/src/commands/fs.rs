@@ -137,8 +137,8 @@ pub async fn cmd_delete_folder(
     return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to delete channel: {}", e)).into_response();
   }
   state.peer_cache.lock().await.remove(&folder_id);
-  if let Some(account) = *state.account_id.lock().await {
-    InventoryStore::new(crate::data_dir().join("inventory")).remove(account, Some(folder_id));
+  if let Some(account) = current_account_id(&client, state).await {
+    inventory_store().remove(account, Some(folder_id));
   }
   (StatusCode::OK, Json(true)).into_response()
 }
@@ -201,14 +201,32 @@ pub async fn cmd_upload_file(
   };
 
   let path_for_probe = std::path::PathBuf::from(&path);
-  let probe = media_meta::probe_file(&path_for_probe);
+  // Decoding an image is CPU-bound and blocking, so it runs off the async workers.
+  let probe = {
+    let probe_path = path_for_probe.clone();
+    match tokio::task::spawn_blocking(move || media_meta::probe_file(&probe_path)).await {
+      Ok(probe) => probe,
+      Err(e) => {
+        log::warn!("Media probe failed for {}: {}", path_for_probe.display(), e);
+        media_meta::MediaProbe::default()
+      }
+    }
+  };
   let display_name = path_for_probe
     .file_name()
     .and_then(|n| n.to_str())
     .unwrap_or("file")
     .to_string();
 
-  let thumbnail = match &probe.thumbnail {
+  let thumbnail_bytes = probe.thumbnail.as_ref().map(|bytes| bytes.len() as u64).unwrap_or(0);
+  if thumbnail_bytes > 0 {
+    if let Err(e) = bw_state.can_transfer(thumbnail_bytes) {
+      log::warn!("Bandwidth limit hit for the upload thumbnail: {}", e);
+      return (StatusCode::FORBIDDEN, e).into_response();
+    }
+  }
+
+  let thumbnail_uploaded = match &probe.thumbnail {
     Some(bytes) => match upload_thumbnail(&client, bytes).await {
       Ok(uploaded) => Some(uploaded),
       Err(e) => {
@@ -219,13 +237,14 @@ pub async fn cmd_upload_file(
     None => None,
   };
 
+  let thumbnail_sent = thumbnail_uploaded.is_some();
   // Uploads stay documents so the stored bytes are exactly the file we read.
   let media = tl::types::InputMediaUploadedDocument {
     nosound_video: false,
     force_file: true,
     spoiler: false,
     file: uploaded_file.raw,
-    thumb: thumbnail.map(|uploaded| uploaded.raw),
+    thumb: thumbnail_uploaded.map(|uploaded| uploaded.raw),
     mime_type: probe
       .mime_type
       .clone()
@@ -249,7 +268,9 @@ pub async fn cmd_upload_file(
   let account = current_account_id(&client, state).await;
   remember_upload(account, folder_id, sent.id(), &display_name, size, &probe).await;
 
-  bw_state.add_up(size);
+  // The thumbnail is a second upload, so it counts against the daily budget too.
+  let uploaded_thumbnail_bytes = if thumbnail_sent { thumbnail_bytes } else { 0 };
+  bw_state.add_up(size + uploaded_thumbnail_bytes);
   (StatusCode::OK, Json("File uploaded successfully".to_string())).into_response()
 }
 
@@ -337,6 +358,18 @@ pub async fn cmd_delete_file(
     Ok(p) => p,
     Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
   };
+
+  // Deleting is destructive: confirm the message really lives in the folder we
+  // were told about before removing anything from Telegram.
+  match client.get_messages_by_id(&peer, &[message_id]).await {
+    Ok(messages) => {
+      if messages.into_iter().next().flatten().is_none() {
+        return (StatusCode::NOT_FOUND, "Message not found in this folder".to_string()).into_response();
+      }
+    }
+    Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+  }
+
   if let Err(e) = client.delete_messages(&peer, &[message_id]).await {
     return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
   }
@@ -510,6 +543,7 @@ async fn download_to_partial(
       Err(e) => return Err(map_error(e)),
     }
   }
+  transfer::sync_partial(&mut file).map_err(|e| format!("Cannot flush partial file: {}", e))?;
   drop(file);
   Ok(written)
 }
@@ -575,6 +609,8 @@ pub struct GetFilesParams {
   pub limit: Option<i32>,
   /// Message ID returned as `next_cursor` by the previous page.
   pub cursor: Option<i32>,
+  /// Discard the cached listing and rebuild it from Telegram.
+  pub refresh: Option<bool>,
 }
 
 /// How many messages one catch-up or walk request reads before giving up for
@@ -583,6 +619,10 @@ const INVENTORY_BATCH: usize = 200;
 /// Upper bound on walk batches per request. Reaching it is not an error: the
 /// response reports `has_more` and the next call continues where this one stopped.
 const INVENTORY_MAX_BATCHES_PER_CALL: usize = 20;
+/// Upper bound on messages read in one catch-up. Above this the folder is rebuilt
+/// from scratch instead: capping and then advancing the high-water mark would
+/// silently skip everything in between.
+const INVENTORY_CATCH_UP_MAX: usize = 2_000;
 
 pub async fn cmd_get_files(
   State(app_state): State<AppState>,
@@ -592,7 +632,8 @@ pub async fn cmd_get_files(
   let folder_id = params.folder_id;
   let offset = params.offset.unwrap_or(0).max(0) as usize;
   let limit = params.limit.unwrap_or(50).clamp(1, 500) as usize;
-  let _cursor = params.cursor.filter(|c| *c > 0);
+  let cursor = params.cursor.filter(|c| *c > 0);
+  let refresh = params.refresh.unwrap_or(false);
 
   let client_opt = { state.client.lock().await.clone() };
   if client_opt.is_none() {
@@ -611,23 +652,55 @@ pub async fn cmd_get_files(
     Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
   };
 
-  let account = current_account_id(&client, state).await;
-  let account_key = account.unwrap_or(0);
-  let store = InventoryStore::new(crate::data_dir().join("inventory"));
-  let mut inventory = store
-    .load(account_key, folder_id)
-    .unwrap_or_else(|| Inventory::new(folder_id));
+  // The inventory is keyed by account. Without a resolved account there is no
+  // safe key, so we serve straight from Telegram and persist nothing rather than
+  // share one bucket between accounts.
+  let account = match current_account_id(&client, state).await {
+    Some(account) => account,
+    None => {
+      log::warn!("Account ID unresolved; serving folder {:?} without the inventory cache", folder_id);
+      return match network_page(&client, &peer, folder_id, cursor, offset, limit).await {
+        Ok(page) => (StatusCode::OK, Json(page)).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+      };
+    }
+  };
 
-  if let Err(e) = reconcile_inventory(&client, &peer, &mut inventory, offset + limit).await {
+  // One writer at a time per folder: the inventory is a read-modify-write file.
+  let folder_lock = app_state.inventory_locks.for_folder(account, folder_id).await;
+  let _folder_guard = folder_lock.lock().await;
+
+  let store = inventory_store();
+  let mut inventory = if refresh {
+    None
+  } else {
+    store.load(account, folder_id)
+  }
+  .unwrap_or_else(|| Inventory::new(folder_id));
+
+  let start = match cursor {
+    // The cursor is a message ID from the previous page. Counting how many stored
+    // items are newer than it keeps paging correct even when a new upload shifted
+    // the numeric offset between requests.
+    Some(cursor_id) => inventory
+      .items
+      .partition_point(|item| item.id > cursor_id),
+    None => offset,
+  };
+
+  if let Err(e) = reconcile_inventory(&client, &peer, &mut inventory, start + limit).await {
     return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
   }
 
-  let (items, more_stored, next_cursor) = inventory::page(&inventory, offset, limit);
+  let (items, more_stored, next_cursor) = inventory::page(&inventory, start, limit);
   let total_fetched = items.len() as i32;
   let has_more = more_stored || !inventory.complete;
-  let files: Vec<FileMetadata> = items.into_iter().map(file_metadata_from_item).collect();
+  let files: Vec<FileMetadata> = items
+    .into_iter()
+    .map(|item| file_metadata_from_item(item, folder_id))
+    .collect();
 
-  if let Err(e) = store.save(account_key, &mut inventory) {
+  if let Err(e) = store.save(account, &mut inventory) {
     // A cache that cannot be written must never break a successful listing.
     log::warn!("Could not save the inventory for folder {:?}: {}", folder_id, e);
   }
@@ -635,10 +708,57 @@ pub async fn cmd_get_files(
   (StatusCode::OK, Json(FilePage {
     files,
     has_more,
-    next_offset: (offset + total_fetched as usize) as i32,
+    next_offset: (start + total_fetched as usize) as i32,
     total_fetched,
     next_cursor,
   })).into_response()
+}
+
+/// Lists a folder without the inventory, for when the account is unknown or the
+/// cache is unusable. Same response shape, no persistence.
+async fn network_page(
+  client: &grammers_client::Client,
+  peer: &Peer,
+  folder_id: Option<i64>,
+  cursor: Option<i32>,
+  offset: usize,
+  limit: usize,
+) -> Result<FilePage, String> {
+  let mut iterator = client.iter_messages(peer);
+  if let Some(id) = cursor {
+    iterator = iterator.offset_id(id);
+  }
+
+  let wanted = offset + limit;
+  let mut files: Vec<FileMetadata> = Vec::new();
+  let mut seen = 0usize;
+  let mut exhausted = false;
+  while seen < wanted {
+    match iterator.next().await {
+      Ok(Some(message)) => {
+        seen += 1;
+        if let Some(item) = inventory_item_from_message(&message) {
+          files.push(file_metadata_from_item(item, folder_id));
+        }
+      }
+      Ok(None) => {
+        exhausted = true;
+        break;
+      }
+      Err(e) => return Err(map_error(e)),
+    }
+  }
+
+  let page: Vec<FileMetadata> = files.into_iter().skip(offset).take(limit).collect();
+  let next_cursor = page.last().map(|file| file.id as i32);
+  let total = page.len() as i32;
+  Ok(FilePage {
+    files: page,
+    has_more: !exhausted || total as usize == limit,
+    next_offset: (offset + total as usize) as i32,
+    total_fetched: total,
+    next_cursor,
+  })
 }
 
 /// Brings an inventory up to date for the page we are about to serve.
@@ -654,29 +774,53 @@ async fn reconcile_inventory(
   items_needed: usize,
 ) -> Result<(), String> {
   if inventory.highest_id == 0 {
-    // First visit: walk down from the newest message until the requested page is
-    // filled or the folder ends.
+    // First visit (or a refresh): walk down from the newest message until the
+    // requested page is filled or the folder ends.
     walk_older(client, peer, inventory, items_needed).await?;
     return Ok(());
   }
 
-  // Catch up on anything above the high-water mark.
-  let mut iterator = client.iter_messages(peer).limit(INVENTORY_BATCH);
+  // Catch up on everything above the high-water mark. Reading only the newest
+  // batch and then advancing the mark would drop the messages in between, so the
+  // loop runs until it reaches the previous mark, or asks for a rebuild.
+  let previous_high_water = inventory.highest_id;
+  let mut iterator = client.iter_messages(peer);
   let mut incoming = Vec::new();
+  let mut reached_known_history = false;
   loop {
     match iterator.next().await {
       Ok(Some(message)) => {
-        if message.id() <= inventory.highest_id {
+        if message.id() <= previous_high_water {
+          reached_known_history = true;
           break;
         }
         if let Some(item) = inventory_item_from_message(&message) {
           incoming.push(item);
         }
+        if incoming.len() >= INVENTORY_CATCH_UP_MAX {
+          break;
+        }
       }
-      Ok(None) => break,
+      Ok(None) => {
+        reached_known_history = true;
+        break;
+      }
       Err(e) => return Err(map_error(e)),
     }
   }
+
+  if !reached_known_history {
+    log::warn!(
+      "More than {} new messages in folder {:?}; rebuilding the inventory",
+      INVENTORY_CATCH_UP_MAX,
+      inventory.folder_id
+    );
+    let folder_id = inventory.folder_id;
+    *inventory = Inventory::new(folder_id);
+    walk_older(client, peer, inventory, items_needed).await?;
+    return Ok(());
+  }
+
   if !incoming.is_empty() {
     let added = inventory::merge_head(inventory, incoming);
     log::debug!("Inventory catch-up found {} new item(s)", added);
@@ -767,14 +911,15 @@ fn inventory_item_from_message(message: &grammers_client::types::Message) -> Opt
     file_ext: ext,
     created_at: message.date().to_string(),
     kind: kind.to_string(),
-    // folder_id travels through the inventory file, not the item.
   })
 }
 
-fn file_metadata_from_item(item: InventoryItem) -> FileMetadata {
+/// `folder_id` must travel with the item: the frontend sends it back on download
+/// and delete, and a null folder resolves those to Saved Messages.
+fn file_metadata_from_item(item: InventoryItem, folder_id: Option<i64>) -> FileMetadata {
   FileMetadata {
     id: item.id as i64,
-    folder_id: None,
+    folder_id,
     name: item.name,
     size: item.size,
     mime_type: item.mime_type,

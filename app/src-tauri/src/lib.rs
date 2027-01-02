@@ -31,6 +31,7 @@ pub fn create_router(telegram_state: TelegramState, bw_manager: Arc<BandwidthMan
         telegram: telegram_state,
         bandwidth: bw_manager,
         cache: cache_store,
+        inventory_locks: Arc::new(inventory::InventoryLocks::new()),
     };
 
     let api_router = Router::new()

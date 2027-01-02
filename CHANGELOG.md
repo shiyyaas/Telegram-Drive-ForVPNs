@@ -8,7 +8,7 @@ paths were rewritten around the defects found in the research.
 
 ### Features
 
-- **Local folder inventory** - Listings are cached per account and folder in `<DATA_DIR>/inventory/` and updated by reading only messages above the stored high-water mark. Revisiting a folder no longer re-reads its Telegram history, and the cached page is served without any network request. Uploads, deletes, moves and folder deletions keep the inventory correct.
+- **Local folder inventory** - Listings are cached per account and folder in `<DATA_DIR>/inventory/` and updated by reading only messages above the stored high-water mark. Revisiting a folder no longer walks its whole Telegram history: one bounded head request runs, then the page is sliced locally. `?refresh=1` rebuilds a folder on demand. Uploads, deletes, moves and folder deletions keep the inventory correct, a per-folder lock serializes concurrent updates, and an unresolved account ID disables the cache instead of sharing one bucket.
 - **Upload thumbnails** - Images are probed before upload and sent with a generated JPEG thumbnail (longest edge 320 px, quality 75, EXIF orientation applied), so a gallery can show a preview without fetching the original.
 - **Upload media attributes** - Uploads carry their MIME type and, where the file can be read locally, image dimensions or MP4 duration and dimensions. Uploads remain `force_file` documents, so stored bytes are unchanged.
 - **Unique photo names** - Telegram photos, which carry no name, now download as `Photo-<message id>.jpg` instead of every photo being called `Photo.jpg`.
@@ -20,10 +20,18 @@ paths were rewritten around the defects found in the research.
 
 ### Bug Fixes
 
-- **Downloads are atomic and verified.** Bytes go to `<DATA_DIR>/transfers/<account>/<folder>/<message>.part`, are checked against Telegram's declared size, and only then moved to the destination. An interrupted download no longer leaves a truncated file that looks complete.
+- **Downloads are atomic and verified.** Bytes go to `<DATA_DIR>/transfers/partial/<account>/<folder>/<message>.part`, are checked against Telegram's declared size and flushed to disk, and only then published: a same-volume rename, or a copy into a staging file beside the destination followed by a rename. An interrupted download no longer leaves a truncated file that looks complete, and the destination is never removed before its replacement exists.
 - **Bandwidth accounting is correct.** Photos report the size of their largest declared rendition instead of a hard-coded 1 MiB guess, and downloads count the bytes actually written rather than the declared total.
-- **Download failures are honest.** A failed transfer reports the partial file path so the next attempt resumes instead of silently restarting.
+- **Interrupted downloads are resumable.** A network or write failure reports the partial file path and the next attempt continues from the last whole chunk. A size mismatch is different: the partial is discarded, because the bytes on disk are known to be wrong.
 - **Upload throttling uses the real declared size** for the daily transfer budget, and downloads only reserve budget when Telegram declares a size.
+- **Resume no longer corrupts files.** The partial is truncated and then seeked to the retained length; without that seek the next chunk overwrote the resumed bytes from offset zero.
+- **Listing paging is cursor-correct.** `next_cursor` is now used: with the numeric offset alone, an upload between two page requests duplicated or skipped files.
+- **Catch-up cannot skip messages.** Reading only the newest 200 messages and then advancing the high-water mark dropped everything in between; catch-up now reads until the previous mark, and rebuilds the folder when more than 2 000 messages arrived.
+- **Listings keep their folder.** Cached items used to report a null folder, which sent downloads and deletes to Saved Messages.
+- **Upload probing is bounded and off the async workers.** Image decoding runs on a blocking thread, refuses images above 80 M pixels before allocating, and only attempts formats this build can decode (JPEG and PNG).
+- **Upload quota includes the thumbnail.** The extra upload is now counted and checked against the daily budget.
+- **Video attributes require real metadata.** WebM, MKV and unreadable MP4 files stay plain documents instead of claiming to be streamable with zero duration.
+- **Deletes verify the message first.** A message is only removed after confirming it exists in the folder that was named.
 
 ### Changed
 
