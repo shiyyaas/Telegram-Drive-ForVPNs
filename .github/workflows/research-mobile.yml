@@ -145,3 +145,105 @@ jobs:
             research/mobile-core-spike/build.log
             /tmp/backend-build.log
           if-no-files-found: warn
+
+  android-runtime:
+    name: android runtime (emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/src-tauri/target
+          key: mobile-runtime-${{ hashFiles('app/src-tauri/Cargo.lock') }}
+
+      - name: Locate Android NDK
+        id: ndk
+        run: |
+          SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          NDK=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NDK" ]; then
+            yes | "$SDK"/cmdline-tools/latest/bin/sdkmanager --install "ndk;27.2.12479018" >/dev/null
+            NDK=$(ls -d "$SDK"/ndk/* | sort -V | tail -1)
+          fi
+          echo "path=$NDK" >> "$GITHUB_OUTPUT"
+
+      - name: Build headless backend for x86_64 Android
+        working-directory: app/src-tauri
+        run: |
+          NDK="${{ steps.ndk.outputs.path }}"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p /tmp/ndkbin
+          ln -sf "$TOOLCHAIN/bin/x86_64-linux-android24-clang" /tmp/ndkbin/x86_64-linux-android-clang
+          ln -sf "$TOOLCHAIN/bin/llvm-ar" /tmp/ndkbin/x86_64-linux-android-ar
+          export PATH=/tmp/ndkbin:$TOOLCHAIN/bin:$PATH
+          export CC="$TOOLCHAIN/bin/x86_64-linux-android24-clang"
+          export CXX="$TOOLCHAIN/bin/x86_64-linux-android24-clang++"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$TOOLCHAIN/bin/x86_64-linux-android24-clang"
+          cargo build --release --target x86_64-linux-android
+          ls -la target/x86_64-linux-android/release/app
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run backend on an Android emulator
+        id: runtime
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          script: |
+            set +e
+            adb push app/src-tauri/target/x86_64-linux-android/release/app /data/local/tmp/telegram-drive
+            adb shell chmod 755 /data/local/tmp/telegram-drive
+            adb shell mkdir -p /data/local/tmp/data
+            adb shell "cd /data/local/tmp && DATA_DIR=/data/local/tmp/data RUST_LOG=info nohup ./telegram-drive --no-browser > /data/local/tmp/backend.log 2>&1 &"
+            sleep 15
+            adb forward tcp:8550 tcp:8550
+            adb forward tcp:14201 tcp:14201
+            echo "--- health"
+            curl -s --max-time 10 http://127.0.0.1:8550/api/health; echo
+            echo "--- desktop status"
+            curl -s --max-time 10 http://127.0.0.1:8550/api/desktop/status; echo
+            echo "--- stream port"
+            curl -s --max-time 10 http://127.0.0.1:8550/api/stream-port; echo
+            echo "--- device log"
+            adb shell cat /data/local/tmp/backend.log | tail -20
+            echo "--- process"
+            adb shell "ps -A | grep telegram-drive" || true
+
+      - name: Summarise runtime
+        if: always()
+        run: |
+          {
+            echo "### Android runtime smoke test"
+            echo
+            echo "Outcome: ${{ steps.runtime.outcome }}"
+            echo
+            echo "A health response of `telegram-drive` from `adb forward` means the"
+            echo "Axum server, the Actix streaming server and native SQLite all ran"
+            echo "inside the Android emulator with no source changes."
+          } >> "$GITHUB_STEP_SUMMARY"
