@@ -206,6 +206,17 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn staging_files(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tdpart"))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     #[test]
     fn resume_point_keeps_only_whole_chunks() {
         let p = resume_point(1_500_000, TRANSFER_CHUNK_SIZE);
@@ -284,7 +295,7 @@ mod tests {
         publish(&partial, &dest).unwrap();
 
         assert_eq!(fs::read(&dest).unwrap(), b"new");
-        assert!(!staging_path(&dest).exists(), "staging file must be cleaned up");
+        assert_eq!(staging_files(&dir), 0, "staging file must be cleaned up");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -315,7 +326,20 @@ mod tests {
         atomic_write(&path, b"{\"a\":1}").unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"{\"a\":1}");
-        assert!(!staging_path(&path).exists(), "temporary file must be gone");
+        assert_eq!(staging_files(&dir), 0, "no staging file may be left behind");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_publish_leaves_no_staging_file() {
+        let dir = std::env::temp_dir().join(format!("td-staging-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("missing.part");
+        let destination = dir.join("out.bin");
+
+        assert!(publish(&missing, &destination).is_err());
+        assert_eq!(staging_files(&dir), 0, "a failed copy must not leave staging files");
         let _ = fs::remove_dir_all(&dir);
     }
 }

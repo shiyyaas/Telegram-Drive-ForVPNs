@@ -65,10 +65,6 @@ impl Inventory {
     }
 }
 
-/// Merges items fetched from the head of a folder.
-///
-/// Newest first, de-duplicated by message ID, high-water mark advanced to the
-/// highest ID seen. Returns how many items were actually new.
 /// Records that `id` has been scanned, whichever direction the walk went.
 pub fn note_scanned(inventory: &mut Inventory, id: i32) {
     if id > inventory.head_id {
@@ -79,6 +75,10 @@ pub fn note_scanned(inventory: &mut Inventory, id: i32) {
     }
 }
 
+/// Merges items fetched from the head of a folder.
+///
+/// Newest first, de-duplicated by message ID, high-water mark advanced to the
+/// highest ID seen. Returns how many items were actually new.
 pub fn merge_head(inventory: &mut Inventory, incoming: Vec<InventoryItem>) -> usize {
     // One index and one sort for the whole batch: a per-item linear scan made an
     // initial walk of a large folder quadratic.
@@ -192,7 +192,15 @@ impl InventoryStore {
         let path = self.path_for(account, folder);
         let content = std::fs::read_to_string(&path).ok()?;
         match serde_json::from_str::<Inventory>(&content) {
-            Ok(inventory) if inventory.version == INVENTORY_VERSION => Some(inventory),
+            // `head_id` arrived after the first release of this cache, so an older
+            // record would look never-scanned and keep serving a stale listing.
+            // Seeding it from the media high-water mark costs one catch-up pass.
+            Ok(mut inventory) if inventory.version == INVENTORY_VERSION => {
+                if inventory.head_id == 0 {
+                    inventory.head_id = inventory.highest_id;
+                }
+                Some(inventory)
+            }
             _ => {
                 log::warn!("Discarding unreadable inventory at {}", path.display());
                 None
@@ -342,6 +350,27 @@ mod tests {
         println!("served {} items from a 5000-item inventory in {:?}", served, elapsed);
 
         assert_eq!(served, 2_000);
+    }
+
+    #[test]
+    fn an_inventory_written_before_head_id_still_catches_up() {
+        let root = std::env::temp_dir().join(format!("td-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = InventoryStore::new(&root);
+        let mut fresh = Inventory::new(None);
+        note_scanned(&mut fresh, 300);
+        insert_item(&mut fresh, item(300, "a"));
+        store.save(5, &mut fresh).unwrap();
+
+        let path = root.join("5").join("saved.json");
+        let legacy = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"head_id\":300,", "");
+        std::fs::write(&path, legacy).unwrap();
+
+        let loaded = store.load(5, None).expect("legacy inventory must load");
+        assert_eq!(loaded.head_id, 300, "old records adopt the media high-water mark");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
