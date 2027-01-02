@@ -301,7 +301,7 @@ should keep the visual identity and change the navigation model.
 | Gate | Result |
 |---|---|
 | Core compiles and links for Android ABIs | **Pass** — three ABIs, no source changes (§12.1) |
-| Core runs in an Android userspace | See the runtime smoke test in the workflow run; a health response proves Axum, Actix and SQLite start on the device image |
+| Core runs in an Android userspace | **Blocked on CI plumbing, not on the code.** Six attempts with distinct root causes are recorded in §21.4. A health response from the device is still outstanding |
 | Tauri 2 mobile shell can host the existing UI | Not yet tested — requires a narrow prototype |
 | Transfers survive screen-off | Not yet tested — requires a device and a UIDT job |
 | Low-end device performance | Not yet tested — no device available |
@@ -325,6 +325,38 @@ Build the narrow Tauri-mobile prototype described in §13 (one screen, one
 upload, one permission, one background behaviour) in a separate workflow, keep
 it isolated from the desktop release pipeline, and decide between options A and
 B on its measurements. Until that gate passes, the mobile plan stays research.
+
+### 21.4 Runtime smoke test: what failed and why
+
+The runtime job pushes the x86_64 release binary into an emulator, starts it with
+`--no-browser` and asks `/api/health` through `adb forward`. Every attempt failed
+before the device could answer. Each failure had a different root cause, and each
+is worth recording because they are environment traps, not application defects.
+
+| Attempt | Symptom | Root cause | Fix |
+|---|---|---|---|
+| 1 | Job ran 40 minutes then failed with `telegram-drive: command not found` and `adb: forward requires an argument` | The third-party emulator action runs its `script` on the **host**; inline `adb shell "… &"` quoting was split, so host commands ran instead | Move the device-side start into a pushed script |
+| 2 | Same host-side error after 3m31s | Same action behaviour, quoting still fragile | Replaced the action with plain `adb` calls |
+| 3 | `timeout: failed to execute process: No such file or directory`, exit 127 | `adb` is not on `PATH` on this runner image | Install `platform-tools` and use `$ANDROID_HOME/platform-tools/adb` |
+| 4 | `adb wait-for-device` timed out after 300 s | No AVD existed; its creation error had been discarded | Print `avdmanager` output, verify the system image |
+| 5 | `ls: cannot access '/home/runner/.android/avd'`, exit 2 | `avdmanager` wrote the AVD to `$HOME/.config/.android/avd` while the emulator searched `$HOME/.android/avd` | Export one `ANDROID_AVD_HOME` for both |
+| 6 | `device never appeared` ~60 s after launch | `yes \| sdkmanager … \| tail -5` died with SIGPIPE mid-install, leaving the emulator package and image incomplete | Use the preinstalled image, install without a pipe |
+
+Verified environment facts from these runs (useful for any future mobile job):
+
+- `/dev/kvm` **is** present and world-writable on the `ubuntu-26.04` runner used
+  here, so hardware acceleration is available once the emulator starts.
+- The SDK at `/usr/local/lib/android/sdk` has `cmdline-tools/latest` and
+  `platform-tools`, but `adb` is not exported on `PATH`.
+- `avdmanager` respects `ANDROID_AVD_HOME`; do not rely on the default location.
+- The Rust build for the emulator ABI takes about three minutes warm, so a
+  working boot plus smoke test should fit comfortably in a 25-minute job.
+
+What this means for the decision: **the compile-and-link gate is solid and
+reproducible; the runtime gate is an unfinished CI task with a known shape.** It
+must pass before mobile work is planned, because a binary that starts on a device
+is the minimum evidence that Axum, Actix and the SQLite session layer behave
+under Android's runtime (bionic libc, SELinux, no `$HOME`).
 
 ## 22. Limitations and open questions
 
