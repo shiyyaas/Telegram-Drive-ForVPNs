@@ -1,9 +1,9 @@
 {
-  "version": "1.2.0",
-  "build_commit": "da30565f33243a96806be787ae62a74f2a64a747",
-  "release_commit": "da30565f33243a96806be787ae62a74f2a64a747",
-  "workflow_run_id": 53255397907,
-  "artifact_id": 18449461186,
+  "version": "1.3.0",
+  "build_commit": "d1cf916d6da1fab396e76f1bdee802db64731844",
+  "release_commit": "d1cf916d6da1fab396e76f1bdee802db64731844",
+  "workflow_run_id": 53309438254,
+  "artifact_id": 18470224125,
   "artifact_name": "TelegramDrive-Tauri-Windows-x64",
-  "artifact_digest": "sha256:61b6ab32fe9fb9d4eaa48213a7f432733129d1863a29237e04f3df508b783b72"
+  "artifact_digest": "sha256:09aad582afa7e5b7d333bb3725eab230b1f05e07dc01f37f0032077c8bd4b735"
 }
