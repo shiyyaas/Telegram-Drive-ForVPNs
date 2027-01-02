@@ -286,3 +286,26 @@ Reviewed official project documentation, upstream code and model repositories. S
 21. [Transformers.js](https://github.com/huggingface/transformers.js) · [ONNX Runtime Web documentation](https://onnxruntime.ai/docs/tutorials/web/)
 22. [sqlite-vec](https://github.com/asg017/sqlite-vec) · [Rust integration](https://github.com/asg017/sqlite-vec/blob/main/site/using/rust.md)
 23. [USearch](https://github.com/unum-cloud/usearch)
+
+### Prerequisite update 2 (code verification and change feed)
+
+[ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) Part II verifies the
+two prerequisites against our own source: uploads are `force_file` documents that
+preserve bytes but attach no thumbnail or media attributes, and no metadata
+extractor exists anywhere in the product, while a synthetic-JPEG probe confirms
+`kamadak-exif` reads make, model, lens, capture date, orientation and GPS in
+0.002 ms on Linux and 0.007 ms on Windows.
+
+The one prerequisite that is still missing is the **change feed**. Without a
+local inventory, an indexer must re-walk Telegram on every start, which is
+unacceptable on a slow VPN. [TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#11-upstream-v5-implementation-inventory-measured)
+documents a proven design — an account-scoped SQLite inventory bootstrapped from
+history, catching up above an independent high-water message ID, exposing
+`changed(account, folder, ids)` notifications and revision tickets.
+
+Recommended dependency order before any model choice: atomic downloads → local
+inventory with change feed → metadata extraction → thumbnails → index build →
+semantic search. Corpus size, metadata coverage and thumbnail distribution all
+change the storage and latency budget, so model selection before that point would
+be guesswork.
+

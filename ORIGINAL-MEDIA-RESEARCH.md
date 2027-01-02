@@ -604,3 +604,182 @@ Fixtures: JPEGs are generated in-process from pseudo-random pixels with EXIF
 written by `little_exif`; MP4s are generated from FFmpeg's `testsrc2` synthetic
 pattern. Both are self-created, contain no personal data, and may be
 redistributed with this repository.
+
+---
+
+## Part II — Code verification and prerequisite closure
+
+**Added:** 2027-01-02, in response to a follow-up review request. Part I reasoned
+from protocol schema, measured probes and library documentation. Part II checks
+the claims against **our own source**, closes the remaining prerequisites and
+links the ecosystem study that removed the last blocker.
+
+### 14. What our code actually does today (verified)
+
+| Claim | Verification | Result |
+|---|---|---|
+| Files are uploaded as documents, so bytes are preserved | `app/src-tauri/src/commands/fs.rs` → `cmd_upload_file` calls `InputMessage::new().text("").file(uploaded_file)`; Grammers' `file()` sets `force_file: true` | **Confirmed.** No re-encode, no resize, no metadata stripping by us. |
+| No thumbnail, duration or dimension is attached | The same call chain never invokes `InputMessage::thumbnail` or `attribute`, and `app/src-tauri/src/commands/fs.rs` contains no `thumbnail`/`attribute` reference | **Confirmed.** Our uploads are invisible as previews, including to the uploader. |
+| No metadata is extracted anywhere in the product | `grep -r "exif\|DateTimeOriginal\|GPS"` over `app/src-tauri/src` and `app/src` returns no extractor | **Confirmed.** The inspector can only show fields Telegram returns (name, size, MIME, date), never capture date, camera or GPS. |
+| Downloads do not alter bytes | `cmd_download_file` streams Telegram's bytes to the destination path with no transform | **Confirmed for transformation**, but see the integrity defect in [TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#12-defects-in-our-backend-verified-against-our-source): the write is not atomic and is not verified against the declared size. |
+| A Telegram-supplied thumbnail is used when present | `cache.rs` + `preview.rs` fetch and cache previews by composite key | **Partially confirmed:** works for third-party photos and videos, which carry thumbs; our own document uploads have none, so the app falls back to a MIME icon. |
+
+The practical summary: **we preserve quality faithfully and expose almost none of
+the metadata or preview value that the preserved bytes contain.**
+
+### 15. Measured metadata coverage
+
+The probe's EXIF path is the exact library a metadata feature would use
+(`kamadak-exif`, BSD-2-Clause). CI writes a synthetic JPEG carrying the six
+fields a photo inspector needs and then reads them back. Real output from
+[run 53313102540](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/runs/53313102540):
+
+```text
+ubuntu-latest  {"file":"photo-12mp.jpg","median_ms":0.002,"peak_rss_kib":11332,"fields":6,
+  "sample":"Make='ResearchCam'; Model='Synthetic-1'; Orientation=row 0 at right and column 0 at top;
+  DateTimeOriginal=2024-05-06 07:08:09; LensModel='Synthetic 35mm f/2'; GPSLatitude=51 deg 30 min 0 sec"}
+windows-latest {"file":"photo-12mp.jpg","median_ms":0.007,"peak_rss_kib":11288,"fields":6, ...}
+```
+
+Interpretation:
+
+- **Extraction is effectively free** next to decoding: 0.002 ms (Linux) and
+  0.007 ms (Windows) for six fields, with no decoding performed.
+- **The values are the ones a user cares about**: camera make and model, lens,
+  capture date, orientation and GPS, exactly as the inspector design in §8 needs.
+- **Orientation is readable but not applied.** Any thumbnail generator must apply
+  it, otherwise portrait photos appear sideways — a defect present in many
+  implementations.
+- **GPS is a privacy decision, not a technical one.** We preserve it in the
+  original (correct, §3), we should surface it in the inspector, and we must not
+  copy it into generated thumbnails by default.
+
+### 16. Format coverage: what our dependency set can and cannot do
+
+| Format | Container parse | Pixel decode with our current crates | Verdict |
+|---|---|---|---|
+| JPEG | `image`, `zune-jpeg` | Yes, including scaled 1/8 IDCT | Fully covered today |
+| PNG | `image` | Yes | Covered |
+| WebP | not in the current feature set | No | Needs an added decoder (permissive) |
+| HEIC/HEIF | not parsed | No | Needs a platform decoder on Windows or `libheif` (LGPL-2.1); see §7 |
+| RAW (CR2/NEF/ARW/RAF/DNG) | not parsed | No | Needs `libraw` (LGPL/CDDL) or a platform codec; embedded preview extraction is the cheap path |
+| MP4/MOV | `mp4parse` (MPL-2.0) | No pixel decode | Container layout and sample tables are readable (§6); frame extraction needs a decoder |
+| MKV/WebM | not parsed | No | `matroska` (MIT/Apache-2.0) can parse metadata; playback belongs to the WebView or a native player |
+| AVIF/AV1 stills | not parsed | No | Needs `libavif`/`dav1d`; treat as future work |
+
+The important consequence for the prompt's "never download whole files for
+thumbnails" rule: for **videos we cannot yet decode a frame without a decoder**,
+so the honest first implementation is (a) the Telegram-supplied video thumb when
+it exists, (b) a neutral placeholder otherwise, (c) frame extraction only when a
+decoder is available and only from a bounded partial read (§6). Full-file
+downloads for thumbnails must never happen.
+
+### 17. Thumbnail and preview pipeline: recommended shape
+
+Ordered by cost, cheapest first, and never violating §16:
+
+1. **Telegram-supplied thumbnail** (third-party photos and videos) — one small
+   `upload.getFile` on the thumb location, cached by composite key. Already
+   implemented in `preview.rs`/`cache.rs`.
+2. **Client-side photo thumbnail** — read the local file (import) or the original
+   once ordered by the user, decode with the scaled IDCT path and resize with
+   SIMD. Measured cost is in §5.1: about 70 ms and 15 MB peak for a 12 MP JPEG,
+   roughly half the cost of a full decode at a ninth of the memory.
+3. **Client-side video preview** — bounded partial read (§6) plus frame
+   extraction *if and only if* a decoder is configured; otherwise placeholder.
+4. **MIME-aware placeholder** — a neutral icon with the correct type, never a
+   misleading generic image.
+
+Two rules that must be encoded, not remembered:
+
+- **Never** download an original in full to produce a thumbnail. Any code path
+  that needs the whole file is a preview *of a local copy*, not of a remote file.
+- **Never** replace an original with a derived rendition, and never attach a
+  generated thumbnail to an existing message (that would require re-uploading and
+  change the file identity). Generated previews are local caches only; Telegram
+  thumbnails are only available for **new** uploads, at upload time.
+
+That last rule is the reason the upload-time work matters: it is the only way new
+files get previews on other devices, and the only way the future indexer sees
+consistent thumbnails for our own content.
+
+### 18. Performance position for older Windows machines and slow VPNs
+
+Verified cost centres, in the order they hurt:
+
+| Cost centre | Measured or stated | Mitigation that keeps quality |
+|---|---|---|
+| Full-resolution decode for thumbnails | 131–136 ms and ~128 MB peak for 12 MP; 260 ms for 24 MP (§5.1) | Scaled IDCT: ~70 ms and ~15 MB (§5.1), no quality change in the output size |
+| Long-lived cache growth | Undefined without a cap | Bound by total bytes, per-account keys, LRU eviction (§10) |
+| Repeated remote reads during navigation | Every folder open re-reads Telegram (§ ecosystem study §12.3) | Local inventory with change feed (§19) |
+| Video preview byte cost | ~45–50 KB of windowed reads per file (§6) | Only on user action, never per tile |
+| Thumbnail cache on disk | Proportional to item count × variant size | One variant per display density, evicted by size |
+
+Memory is the constraint that matters on 4 GB machines: the difference between
+128 MB and 15 MB peak is the difference between a usable and an unusable app
+when several thumbnails are generated concurrently. Concurrency should therefore
+be bounded to one or two decodes at a time, independent of CPU count.
+
+### 19. AI search: the prerequisites are now closed (with one exception)
+
+[AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) listed two prerequisites: a
+thumbnail for every indexed item, and metadata available for filtering. Part I
+answered both technically. This part answers the operational question — *how does
+an index know what changed?*
+
+The ecosystem study (§11) documents a proven design in the upstream project: a
+**single account/session-scoped folder inventory** in SQLite, bootstrapped once
+from history and then catching up above an independent high-water message ID,
+with `changed(account, folder, ids)` notifications and revision tickets. That
+gives an indexer exactly what it needs: a cheap, ordered change feed instead of
+re-walking Telegram.
+
+Remaining exception, stated plainly: **we do not yet have the inventory in our
+own codebase.** Until it exists, any indexer would either re-walk everything at
+startup or rely on timestamps, and both are unacceptable on a VPN. So the
+dependency chain is:
+
+```text
+atomic downloads (§ ecosystem 12.1) → local inventory + change feed → metadata extraction (§15) → thumbnails (§17) → index build → semantic search
+```
+
+Each step is independently useful, and each is measurable. No embedding model,
+dimension count or index format should be chosen before the first four exist,
+because the corpus size, thumbnail distribution and metadata coverage all change
+the storage and latency budget.
+
+### 20. Acceptance criteria for the next implementation slice
+
+Nothing here is approved implementation; these are the criteria a future change
+must meet before it is considered done.
+
+| Slice | Acceptance criteria |
+|---|---|
+| Metadata extraction and inspector | Six fields visible for a synthetic JPEG identical to §15 on Windows; `null` handled for files without EXIF; extraction adds < 5 ms to an inspector open; no decoding performed |
+| Client-side photo thumbnail | 12 MP JPEG → 320 px thumbnail within 150 ms and 30 MB peak on the CI baseline; orientation applied; GPS not copied; source SHA-256 unchanged; cache entry keyed by composite identity |
+| Upload-time thumbnail and attributes | New upload shows a Telegram thumbnail on a second client; `force_file` still true; duration/width/height present for MP4/MOV; builder ordering unit-tested |
+| Video preview | Preview rendered from ≤ 1 MB of ranged reads for a `moov`-first 1080p file; no full download; explicit placeholder when no decoder is available |
+| Inventory and change feed | Re-opening a folder issues zero `getMessages`; new messages appear once; the feed reports exact changed ids |
+
+### 21. Open questions after Part II
+
+- Whether WebView2 on the minimum supported Windows build decodes HEVC at all;
+  this decides if HEVC files need a derived preview for playback (§16, §17).
+- Whether Windows' built-in HEIF extension can be relied on, or whether
+  `libheif` must be bundled (size and license consequence).
+- How large the derived thumbnail cache grows for a realistic library (needs a
+  synthetic 10 000-item corpus and a measurement, not an estimate).
+- Whether metadata should be stored per account (privacy) or shared across
+  profiles on one machine (convenience). Recommendation: per account, matching
+  the existing cache scoping.
+
+### 22. Sources added in Part II
+
+Our source: `app/src-tauri/src/commands/fs.rs`, `preview.rs`, `cache.rs`,
+`server.rs`, `app/src/services/api.ts`, `app/src/components/**`.
+Third-party protocol and library documentation already cited in §13, plus the
+ecosystem study's source readings for upload attributes and inventory design
+([TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#part-ii--source-level-verification-and-integration-feasibility)).
+Measured evidence: [research-media workflow runs](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/workflows/research-media.yml),
+specifically run 53313102540 (EXIF, thumbnail cost, container layout on Linux and
+Windows).
