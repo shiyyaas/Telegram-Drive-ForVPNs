@@ -215,9 +215,12 @@ jobs:
           set -x
           SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
           echo "SDK=$SDK" >> "$GITHUB_ENV"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "system-images;android-34;google_apis;x86_64" | tail -5
           IMAGE="$SDK/system-images/android-34/google_apis/x86_64"
-          ls "$IMAGE" >/dev/null || exit 1
+          if [ ! -d "$IMAGE" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "system-images;android-34;google_apis;x86_64" < /dev/null
+          fi
+          ls "$IMAGE"
+          "$SDK/platform-tools/adb" version
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
