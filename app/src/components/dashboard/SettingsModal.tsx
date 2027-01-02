@@ -109,7 +109,7 @@ export function SettingsModal({ isConnected, onClose, onLogout }: SettingsModalP
                                     {isConnected ? 'Connected to Telegram' : 'Disconnected'}
                                 </div>
                                 <div className="text-[11px] text-telegram-subtext">
-                                    {isConnected ? 'Session active' : 'Check VPN or proxy settings'}
+                                    {isConnected ? 'Session active' : 'Check your connection settings'}
                                 </div>
                             </div>
                         </div>
@@ -159,7 +159,7 @@ export function SettingsModal({ isConnected, onClose, onLogout }: SettingsModalP
                             htmlFor="settings-proxy-input"
                             className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-telegram-subtext"
                         >
-                            SOCKS5 Proxy
+                            Proxy (SOCKS5)
                         </label>
                         <div className="flex gap-2">
                             <div className="relative flex-1">
@@ -182,7 +182,7 @@ export function SettingsModal({ isConnected, onClose, onLogout }: SettingsModalP
                             </button>
                         </div>
                         <p className="text-[11px] text-telegram-subtext">
-                            Optional local SOCKS5 proxy for VPN tunnels. Leave empty for direct connection.
+                            Optional SOCKS5 proxy. Leave empty to connect directly.
                         </p>
                     </form>
 

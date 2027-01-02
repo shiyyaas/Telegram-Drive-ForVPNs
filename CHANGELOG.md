@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.4.0] - 2027-01-02
+
+Telegram Drive is now a general-purpose, local-first file and media manager. It no
+longer presents itself as a VPN-focused tool, and the transfer, listing and upload
+paths were rewritten around the defects found in the research.
+
+### Features
+
+- **Local folder inventory** - Listings are cached per account and folder in `<DATA_DIR>/inventory/` and updated by reading only messages above the stored high-water mark. Revisiting a folder no longer re-reads its Telegram history, and the cached page is served without any network request. Uploads, deletes, moves and folder deletions keep the inventory correct.
+- **Upload thumbnails** - Images are probed before upload and sent with a generated JPEG thumbnail (longest edge 320 px, quality 75, EXIF orientation applied), so a gallery can show a preview without fetching the original.
+- **Upload media attributes** - Uploads carry their MIME type and, where the file can be read locally, image dimensions or MP4 duration and dimensions. Uploads remain `force_file` documents, so stored bytes are unchanged.
+- **Unique photo names** - Telegram photos, which carry no name, now download as `Photo-<message id>.jpg` instead of every photo being called `Photo.jpg`.
+
+### Performance
+
+- Folder navigation reads new messages only, instead of re-walking history on every visit.
+- Downloads resume from the bytes already on disk at chunk boundaries, so a retried transfer does not start over.
+
+### Bug Fixes
+
+- **Downloads are atomic and verified.** Bytes go to `<DATA_DIR>/transfers/<account>/<folder>/<message>.part`, are checked against Telegram's declared size, and only then moved to the destination. An interrupted download no longer leaves a truncated file that looks complete.
+- **Bandwidth accounting is correct.** Photos report the size of their largest declared rendition instead of a hard-coded 1 MiB guess, and downloads count the bytes actually written rather than the declared total.
+- **Download failures are honest.** A failed transfer reports the partial file path so the next attempt resumes instead of silently restarting.
+- **Upload throttling uses the real declared size** for the daily transfer budget, and downloads only reserve budget when Telegram declares a size.
+
+### Changed
+
+- Branding is neutral: "Telegram Drive" replaces "Telegram Drive (Optimized for VPNs)" in the README, `CORE.md`, `AGENTS.md` and the sign-in screen, and all VPN wording is gone from the interface.
+- The optional SOCKS5 proxy remains, with neutral labels ("Proxy (SOCKS5)", "Optional SOCKS5 proxy. Leave empty to connect directly."). It is a general networking setting, not a VPN feature, and removing it would break existing sessions that use it.
+- Network-resilience wording now describes slow or unreliable networks instead of VPNs. Behaviour is unchanged.
+
+### Research
+
+- [PLAYBACK-RESEARCH.md](PLAYBACK-RESEARCH.md) - WebView codec support, chunk-aligned seeking, hardware acceleration and a comparison of playback engines.
+- [INVENTORY-QUEUE-RESEARCH.md](INVENTORY-QUEUE-RESEARCH.md) - the inventory design implemented here, and the persistent transfer queue that is designed and deferred.
+- [VPN-REMOVAL-AUDIT.md](VPN-REMOVAL-AUDIT.md) - every VPN-specific feature, setting and label, with the keep/remove decision.
+
+
 ## [1.3.0] - 2027-01-02
 
 ### Features

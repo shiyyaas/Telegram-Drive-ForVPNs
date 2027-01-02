@@ -124,3 +124,41 @@ pub fn map_error(e: impl std::fmt::Display) -> String {
     }
     err_str
 }
+
+/// Bytes Telegram says a media holds, or `None` when it does not declare a size.
+///
+/// Photos report the size of the largest declared rendition, which is the JPEG
+/// the server stores; documents report their own size. Using the declared value
+/// keeps bandwidth accounting honest without downloading anything.
+pub fn media_declared_size(media: &grammers_client::types::Media) -> Option<u64> {
+    match media {
+        grammers_client::types::Media::Document(document) => {
+            let size = document.size();
+            if size > 0 { Some(size as u64) } else { None }
+        }
+        grammers_client::types::Media::Photo(photo) => {
+            let size = photo.size();
+            if size > 0 { Some(size as u64) } else { None }
+        }
+        _ => None,
+    }
+}
+
+/// Display name and extension for a message's media.
+///
+/// Telegram photos carry no name of their own, so we derive one from the message
+/// ID; previously every photo in a folder was called `Photo.jpg`.
+pub fn media_name_and_ext(media: &grammers_client::types::Media, message_id: i32) -> (String, Option<String>) {
+    match media {
+        grammers_client::types::Media::Document(document) => {
+            let name = document.name().to_string();
+            let ext = std::path::Path::new(&name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase());
+            (name, ext)
+        }
+        grammers_client::types::Media::Photo(_) => (format!("Photo-{}.jpg", message_id), Some("jpg".to_string())),
+        _ => (format!("File-{}", message_id), None),
+    }
+}

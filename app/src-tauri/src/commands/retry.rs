@@ -32,7 +32,7 @@ pub fn parse_flood_wait(err: &str) -> Option<u64> {
 
 /// Retry an async operation with exponential backoff.
 /// 
-/// Designed for high-latency VPN connections where transient failures are common.
+/// Designed for high-latency or unreliable connections where transient failures are common.
 /// - Retries up to `max_retries` times on transient network errors
 /// - Auto-sleeps on FLOOD_WAIT errors (up to a cap)
 /// - Uses exponential backoff: base_delay_ms * 2^attempt

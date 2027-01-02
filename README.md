@@ -1,8 +1,8 @@
-# Telegram Drive (Optimized for VPNs)
+# Telegram Drive
 
 **Telegram Drive** is an open-source application that turns your Telegram account into an unlimited, secure cloud storage drive. Built with a **React** SPA frontend and a **Rust** backend (using **Axum** for REST API services, **Actix Web** for media streaming, and **Grammers** for Telegram API integration).
 
-This repository is **heavily optimized for users with low bandwidth accessing the Telegram API through a VPN**. It includes custom network polling, automatic multi-DC fallback, exponential backoff retries for high-latency connections, and deep API optimizations to minimize round trips.
+Telegram Drive is built to stay usable on **slow, high-latency or unreliable networks**: custom network polling, automatic multi-DC fallback, exponential backoff retries and deep API optimizations that keep round trips to a minimum. An optional SOCKS5 proxy is available for networks that require one, but no VPN is needed or assumed.
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20MacOS%20%7C%20Linux%20%7C%20Docker-blue)
@@ -26,18 +26,20 @@ Telegram Drive leverages the Telegram API to allow you to upload, organize, and 
 * **Folder Management**: Create private Telegram channels as virtual folders to organize content.
 * **Privacy Focused**: Telegram session data and API keys stay local or on your server. No third-party servers.
 
-### VPN & Low-Bandwidth Optimizations
+### Network resilience and low-bandwidth behaviour
 
-This version includes specific backend enhancements to handle the high latency, packet loss, and connection instability common when routing Telegram traffic through VPNs or restricted networks:
+The backend and frontend are tuned for the high latency, packet loss and connection instability that any mobile hotspot, hotel Wi-Fi or distant Telegram data centre produces:
 
 * **Multi-DC Network Checks**: Attempts connections across 5 different Telegram Data Centers (DC1-DC5) to find the most stable route rather than relying on a single hardcoded IP.
-* **Latency-Tolerant Timeouts**: TCP connection timeouts increased from 2s to 8s.
+* **Latency-Tolerant Timeouts**: TCP connection timeouts are 8s, so a slow route is not mistaken for a dead one.
 * **Exponential Backoff & Retries**: Uploads, downloads, and RPCs are wrapped in custom retry handlers that automatically recover from broken pipes and connection drops.
 * **Flood Wait Handling**: Automatically detects and handles Telegram API `FLOOD_WAIT` rate limits before transparently resuming operations.
 * **O(1) Peer Resolution**: Implements an in-memory `HashMap` cache for Telegram peers, eliminating the need to iterate through hundreds of dialogs (saving 30+ seconds of API round trips on file operations).
 * **Direct Message Fetching**: Replaced O(n) message iteration with targeted `get_messages_by_id` calls for instant file downloads and thumbnail generation.
-* **Adaptive Polling**: Frontend network polling scales intelligently (30s to 45s) to reduce unnecessary VPN traffic while keeping UI state current.
+* **Adaptive Polling**: Frontend network polling scales intelligently (30s to 45s) to reduce unnecessary background traffic while keeping UI state current.
 * **Resilient Authentication**: Initial connections and session verification include retry loops to prevent accidental logouts on temporary network drops.
+* **Local Inventory**: Folder listings are cached per account and updated by reading only new messages, so revisiting a folder no longer re-reads its whole Telegram history.
+* **Atomic, Resumable Downloads**: Transfers land in a partial file, resume at chunk boundaries, and are size-verified before they are moved into place, so an interrupted download never leaves a truncated file that looks complete.
 
 ## Screenshots
 

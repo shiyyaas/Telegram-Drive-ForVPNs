@@ -1,0 +1,161 @@
+# Inventory and transfer-queue research
+
+**Date:** 2027-01-02
+**Status:** Research complete. The inventory is implemented in this pull request; the persistent transfer queue is designed and deferred with reasons.
+**Scope:** Stop re-reading Telegram history on every folder navigation, and decide how much of a durable transfer queue we need.
+**Related:** [TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md), [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md), [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md).
+
+## Contents
+
+- [1. The measured problem](#1-the-measured-problem)
+- [2. How other implementations solve it](#2-how-other-implementations-solve-it)
+- [3. Options for us](#3-options-for-us)
+- [4. Inventory design chosen](#4-inventory-design-chosen)
+- [5. Transfer queue: design and deferral](#5-transfer-queue-design-and-deferral)
+- [6. Correctness rules](#6-correctness-rules)
+- [7. Acceptance criteria](#7-acceptance-criteria)
+- [8. Sources](#8-sources)
+
+## 1. The measured problem
+
+`cmd_get_files` in `app/src-tauri/src/commands/fs.rs` builds every page straight
+from `client.iter_messages(&peer)`. Consequences, all visible in our code:
+
+- Leaving a folder and coming back re-issues the same `messages.getHistory`
+  calls. A user browsing twenty folders re-reads twenty histories.
+- The frontend fetches 50 items first and then 200-item pages; each page is a
+  fresh server round trip even when the folder has not changed.
+- There is no local list to search, sort, group or index, so every future feature
+  (offline browsing, AI catalog, "recently added") would start by re-reading
+  Telegram.
+- Photos are reported as `"Photo.jpg"` with `size: 0`, which makes bandwidth
+  accounting and the UI both wrong.
+
+The cost is round trips, not bandwidth: `getHistory` returns metadata only, but
+on a 300 ms link a folder switch costs a second of latency and burns flood-limit
+budget that uploads and downloads also need.
+
+## 2. How other implementations solve it
+
+| Implementation | Approach | Lesson |
+|---|---|---|
+| Upstream `caamer20/Telegram-Drive` (`file_inventory.rs`, ~1 600 lines) | SQLite table per account, high-water message IDs, `changed(ids)` feed consumed by sync and search | A local inventory is the foundation for everything else |
+| Upstream (`transfer_engine.rs`, ~3 100 lines) | SQLite-backed durable queue with explicit states, resume by byte offset, restart recovery | Persistence matters, but it is a large subsystem |
+| TeleDrive (`Mahmud0808`) | Server-side browsing without a local index; relies on Telegram paging | Simple, but no offline or fast navigation |
+| Immich | Local Postgres catalog with incremental asset sync and change detection | Server-grade; far too heavy for a desktop file manager |
+| Eagle | Local SQLite library with thumbnails on disk | Right shape for a desktop app |
+
+We cannot adopt upstream's SQLite design directly: the licence analysis in
+[TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#10-licences-what-we-may-and-may-not-reuse)
+forbids copying GPL code, and adding `rusqlite` plus migrations to a 6 MiB
+installer is a larger change than the problem requires today.
+
+## 3. Options for us
+
+| Option | Complexity | Speed of navigation | Risk |
+|---|---|---|---|
+| A. Keep re-reading Telegram | none | poor | none |
+| B. In-memory page cache (session only) | low | good until restart | stale after restart, memory growth |
+| C. Disk JSON inventory per folder, delta catch-up at the head, rebuild on demand | medium | good, survives restart | JSON parse cost for very large folders |
+| D. SQLite inventory (upstream shape) | high | best | new dependency, migrations, more code to maintain |
+
+Option C is the smallest design that delivers the observable improvement, keeps
+the installer small, needs no migration framework (a corrupt file is simply
+discarded and rebuilt), and gives the AI catalog a data source later. Option D
+becomes attractive only when the inventory has to be queried by content, which
+is exactly when the AI work starts.
+
+## 4. Inventory design chosen
+
+File layout, all under `DATA_DIR` so existing installs keep working:
+
+```
+inventory/<account_id>/<folder-or-saved>.json
+```
+
+Each file holds:
+
+```json
+{
+  "version": 1,
+  "folder_id": null,
+  "highest_id": 10512,
+  "complete": true,
+  "synced_at": 1767225600,
+  "items": [ { "id": 10512, "name": "a.jpg", "size": 1234, "mime_type": "image/jpeg",
+               "file_ext": "jpg", "created_at": "1767225500", "kind": "photo" } ]
+}
+```
+
+Behaviour of `GET /api/files`:
+
+1. Load the inventory for (account, folder). Missing or corrupt → treat as absent.
+2. **Delta catch-up**: read only messages with an ID above `highest_id`
+   (`iter_messages(...).limit(N)`), merge them, update `highest_id`. One request
+   per navigation in the normal case, and often none.
+3. If `complete` is false, or the requested page runs past the stored items,
+   continue reading `getHistory` from the last stored ID until the page is filled.
+4. Serve pages from the array: `items[offset .. offset+limit]`, `has_more`,
+   `next_offset`, `next_cursor` = the last served ID. The HTTP contract does not
+   change, so the frontend needs no rewrite.
+5. Save atomically (temp file plus rename) and never on a read failure.
+
+Mutations keep the inventory honest without a full rebuild:
+
+| Mutation | Effect |
+|---|---|
+| Upload succeeded | Insert the new message at the head |
+| Delete succeeded | Remove the IDs |
+| Move succeeded | Remove from source, insert into target |
+| Folder deleted | Delete that inventory file |
+| Logout / account switch | Inventories are per account ID, so they simply stop being used |
+
+## 5. Transfer queue: design and deferral
+
+What we fix now, inside the download path:
+
+- Bytes land in a **partial file** (`partial/<account>/<folder>/<message>.part`).
+- Download resumes from the partial on retry, at 512 KiB chunk boundaries.
+- The file is published only after the byte count matches Telegram's declared
+  size, via a rename in the same directory.
+- Cancelling or failing leaves the partial in place for a later resume, never a
+  truncated file at the destination.
+
+What we deliberately do not build yet:
+
+- A durable queue that survives application restart with per-item state, retry
+  counters and scheduling. That needs a persistent store, a scheduler and UI, and
+  it cannot be validated without a live account. The design is recorded here so
+  it can be picked up with the inventory as its storage layer.
+
+## 6. Correctness rules
+
+1. The inventory is a cache with a delta check, never the source of truth for a
+   destructive action. Deletes still verify the message exists and belongs to a
+   Drive-managed source.
+2. Composite identity is `(source folder, message id)`; inventories are keyed by
+   the same pair, so a message moving between folders cannot collide.
+3. A stale inventory can never hide a newer message: catch-up always reads above
+   `highest_id` before serving.
+4. A corrupt inventory is rebuilt, and a rebuild never blocks the request beyond
+   the normal `getHistory` cost.
+5. Account scoping protects privacy: another account's inventory is never read.
+
+## 7. Acceptance criteria
+
+- Browsing back into an unchanged folder issues **one** metadata request (or zero)
+  instead of a full page fetch, measured by counting `getHistory` calls in the log.
+- A page of 200 items from the inventory is served without network access.
+- Newly uploaded, deleted and moved messages appear correctly on the next page
+  load with no manual refresh.
+- Existing data directories keep working; no session or cache file is invalidated.
+- The inventory file is never partially written (atomic rename).
+
+## 8. Sources
+
+- Our code: `app/src-tauri/src/commands/fs.rs` (`cmd_get_files`), `app/src/services/api.ts`.
+- Upstream `caamer20/Telegram-Drive`: `file_inventory.rs`, `transfer_engine.rs`,
+  `atomic_fs.rs` — designs read at `main` during
+  [ecosystem analysis](TELEGRAM-ECOSYSTEM-RESEARCH.md); no code copied.
+- [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) — why the inventory is the
+  prerequisite for the local catalog.

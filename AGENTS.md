@@ -25,7 +25,7 @@ Before starting any research task, read [CORE.md](CORE.md) for the project's sco
 - Cite each source and record reuse terms. If redistribution is restricted or unclear, link to the original and summarize the information. For original graphs, include shareable data or calculations and clearly label illustrative examples.
 - Remove credentials, personal files, private Telegram messages, session information, sensitive metadata, and confidential data from files and embedded metadata before committing.
 
-Apply this policy across Telegram API integration, VPN and network optimization, file management, media streaming, thumbnail acquisition and caching, local AI indexing and search, UI/UX, frontend/backend architecture, desktop packaging, security, and deployment.
+Apply this policy across Telegram API integration, network resilience, file management, media streaming, thumbnail acquisition and caching, local AI indexing and search, UI/UX, frontend/backend architecture, desktop packaging, security, and deployment.
 
 ## Remote builds and releases (required)
 
@@ -35,7 +35,7 @@ Run all official project builds, automated build validation, research builds, an
 - When a component needs a new build or test target, add or extend a workflow and choose a runner suited to that target. Apply this rule to future implementation plans.
 - For application changes, verify frontend tests/build (`pnpm test`, `pnpm build` in `app/`) and locked Rust tests/build (`cargo test --locked`, `cargo build --locked --release` in `app/src-tauri/`) through Actions. Validate native packaging when affected. Documentation-only updates do not require application builds.
 - Check workflow results and logs before reporting success. Fix failures in the source or workflow, push the correction, and rerun remotely. Research and document unresolved failures.
-- Use workflow artifacts for development and research testing. Report CI results separately from live Telegram behavior, model accuracy, retrieval quality, bandwidth, and performance on the owner's hardware. Use synthetic or explicitly consented fixtures; remote CI cannot certify interactive Telegram login or real-world VPN performance.
+- Use workflow artifacts for development and research testing. Report CI results separately from live Telegram behavior, model accuracy, retrieval quality, bandwidth, and performance on the owner's hardware. Use synthetic or explicitly consented fixtures; remote CI cannot certify interactive Telegram login or real-world slow-network performance.
 - Keep credentials, private datasets, sensitive files, session information, and confidential information out of public artifacts and logs.
 - Publish a release only when the owner requests one. Use verified build artifacts, matching source commits and versions, checksums, lockfiles, and successful validation; do not bypass provenance checks or overwrite existing releases.
 
@@ -81,7 +81,7 @@ Run all official project builds, automated build validation, research builds, an
 
 - Ports: Axum REST/static server `8550`, Actix streaming `14201`, Vite development `1420`. Desktop listeners must remain on loopback, with same-origin/client-header checks, and native remote IPC disabled. Do not expose the REST server to untrusted networks. Docker streaming requires separate validation.
 - Environment: `PORT`, `STATIC_DIR` (compiled `app/dist`), `DATA_DIR` (local sessions and caches), `RUST_LOG`. Desktop defaults to `%LOCALAPPDATA%\TelegramDrive\data`; preserve overrides and existing sessions. Never package or commit actual sessions, API credentials, personal files, previews, thumbnails, caches, or generated binaries.
-- Retain VPN optimizations: multi-DC routing fallback, exponential backoff and flood-wait handling, cached peer resolution, direct message-ID retrieval, cursor pagination, and adaptive network polling.
+- Retain network resilience: multi-DC routing fallback, exponential backoff and flood-wait handling, cached peer resolution, direct message-ID retrieval, cursor pagination, and adaptive network polling.
 - Use composite source/message identity for selection, downloads, caches, previews, and mutations; verify Drive-managed sources before destructive operations and guard against stale responses. The AI search research identifies remaining backend thumbnail/cache work — do not assume it is fixed.
 - Keep the native shell and legacy headless/browser workflow compatible with local data. Use isolated synthetic data for smoke tests. Signed automatic updates require a separate signing decision.
 
@@ -89,6 +89,7 @@ Run all official project builds, automated build validation, research builds, an
 
 - The redesigned workspace shipped in [v1.2.0](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.2.0), retaining Grid, Justified, Waterfall, and List views, media filters, inspector, transfer tray, previews, authentication, and responsive dark/light layouts.
 - [v1.3.0](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.3.0) shipped real Telegram thumbnails, the account-scoped bounded media cache, cursor-based paging, preview and player navigation, and the shortcut reference. Release metadata and provenance live in `release/tauri-windows.json`; do not edit that file without a new validated build.
+- v1.4.0 (this branch) removes the VPN framing, adds a disk-backed folder inventory (`app/src-tauri/src/inventory.rs`), atomic verified resumable downloads (`app/src-tauri/src/transfer.rs`), upload thumbnails and media attributes (`app/src-tauri/src/media_meta.rs`), and correct bandwidth accounting. The optional SOCKS5 proxy is retained as a general network setting. See [VPN-REMOVAL-AUDIT.md](VPN-REMOVAL-AUDIT.md) and [INVENTORY-QUEUE-RESEARCH.md](INVENTORY-QUEUE-RESEARCH.md).
 - Frontend composite keys, verified mutation guards, cancellation, and bounded thumbnail caching are implemented. Since v1.3.0 the backend requests Telegram's own thumbnail variants, keys disk caches by account, folder and message with a 512 MiB bound, and continues folder listings from a message cursor. Local AI search is still a proposal: see [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) for what is verified and what remains.
 - GitHub Actions validates and packages native and legacy Windows builds. See the workflow history for current test results rather than treating this section as live status.
 - Local AI search remains a proposed future feature. Do not download models, index user media, or implement the research roadmap unless the owner requests it.

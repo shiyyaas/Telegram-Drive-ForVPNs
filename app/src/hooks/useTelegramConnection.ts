@@ -40,7 +40,7 @@ export function useTelegramConnection(onLogoutParent: () => void) {
                 if (apiIdStr) {
                     const apiId = parseInt(apiIdStr as string);
 
-                    // Load and set proxy before connecting (critical for China VPN users)
+                    // Load and set the optional proxy before connecting
                     try {
                         const configStore = await load('config.json');
                         const savedProxy = await configStore.get<string>('proxy_url');
@@ -49,7 +49,7 @@ export function useTelegramConnection(onLogoutParent: () => void) {
                         }
                     } catch { /* proxy config optional */ }
 
-                    // Retry connection up to 3 times for VPN resilience
+                    // Retry the connection: transient failures are normal on unreliable links
                     let connected = false;
                     for (let attempt = 1; attempt <= 3; attempt++) {
                         try {

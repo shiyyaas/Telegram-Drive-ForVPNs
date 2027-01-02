@@ -3,7 +3,7 @@ import { api } from '../services/api';
 import { TelegramFile, FilePage, getFileKey } from '../types';
 import { formatBytes } from '../utils';
 
-const FIRST_PAGE_SIZE = 50;   // Fast initial load for VPN users
+const FIRST_PAGE_SIZE = 50;   // Fast first paint, even on slow links
 const NEXT_PAGE_SIZE = 200;   // Larger chunks for background loading
 
 /** Transform raw backend file metadata into frontend TelegramFile */
@@ -17,10 +17,10 @@ function transformFile(f: FilePage['files'][0]): TelegramFile {
 }
 
 /**
- * Progressive file loading hook optimized for VPN users.
+ * Progressive file loading hook for slow or high-latency links.
  *
  * Strategy:
- * 1. Fetch first 50 files immediately (renders in <2s on VPN)
+ * 1. Fetch first 50 files immediately so the gallery paints before the rest arrives
  * 2. Continue loading 200 at a time in the background using the message-ID
  *    cursor returned by the backend, so each page costs one history request
  *    instead of re-walking every earlier message

@@ -1,6 +1,9 @@
 pub mod models;
 pub mod commands;
 pub mod bandwidth;
+pub mod inventory;
+pub mod media_meta;
+pub mod transfer;
 pub mod cache;
 pub mod guard;
 pub mod server;

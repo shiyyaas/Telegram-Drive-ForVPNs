@@ -244,7 +244,7 @@ fn build_range_stream(
 }
 
 /// Fetch a single chunk with retry. Retries up to CHUNK_RETRY_COUNT times
-/// with a short delay between attempts to handle VPN hiccups.
+/// with a short delay between attempts to survive transient network errors.
 async fn fetch_chunk_with_retry(
     download_iter: &mut grammers_client::client::files::DownloadIter,
 ) -> Result<Option<Vec<u8>>, String> {

@@ -189,7 +189,7 @@ export const Sidebar = memo(function Sidebar({
                     <button
                         type="button"
                         onClick={onOpenSettings}
-                        title="Settings & Proxy"
+                        title="Settings"
                         aria-label="Open settings"
                         className={`h-8 flex items-center gap-2 rounded-md text-xs text-telegram-subtext hover:text-telegram-text hover:bg-telegram-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-focus ${collapsed ? 'w-8 justify-center' : 'px-2.5 flex-1'}`}
                     >
