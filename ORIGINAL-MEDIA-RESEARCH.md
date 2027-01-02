@@ -211,6 +211,11 @@ pub fn thumbnail(mut self, thumb: Uploaded) -> Self {
 ```
 — <https://github.com/Lonami/grammers/blob/d07f96f/grammers-client/src/types/input_message.rs>
 
+Call order matters: `file()` replaces the whole media value, while `thumbnail()`
+and `attribute()` mutate the media that already exists, so the builder must be
+`.file(uploaded).attribute(..).thumbnail(..)` — a thumbnail set before `file()`
+is silently discarded. That ordering constraint deserves a unit test.
+
 The same revision also lets a caller add media attributes
 (`InputMessage::attribute`), which matters for §8: without
 `documentAttributeImageSize` or `documentAttributeVideo`, even *Telegram's* other
