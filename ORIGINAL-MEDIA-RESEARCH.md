@@ -729,6 +729,7 @@ Public release assets from the same day give a concrete size comparison:
 | Build | Installer | Note |
 |---|---:|---|
 | Ours, v1.3.0 | **6 569 322 B (6.3 MiB)** | Tauri shell plus our Rust backend, no FFmpeg, no libVLC |
+| Ours, v1.4.0 | **6 862 363 B (6.54 MiB)** | Same shell plus `image` and `kamadak-exif` for upload thumbnails: +293 041 B (+4.5 %), measured from the GitHub Actions artifact of run 53332662372 |
 | Upstream v5.0.0, Windows x64 | 37 020 067 B (35.3 MiB) | Bundles the video pipeline that enables fMP4 remux and transcode fallback |
 | Upstream v5.0.0, Debian package | 27 675 426 B | Linux equivalent of the same feature set |
 | Upstream v5.0.0, AppImage | 103 393 784 B | Includes the full runtime |

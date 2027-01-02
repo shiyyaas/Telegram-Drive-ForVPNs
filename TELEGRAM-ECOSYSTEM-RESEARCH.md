@@ -306,12 +306,12 @@ future port should be reviewed for this module first.
 
 ### 15. Integration feasibility matrix
 
-| Finding (source) | Already have? | Legal route | Architectural change | Windows | Android | Impact |
+| Finding (source) | Shipped in v1.4.0? | Legal route | Architectural change | Windows | Android | Impact |
 |---|---|---|---|---|---|---|
-| Atomic verified downloads + partial guard (upstream `download.rs`, `atomic_fs.rs`) | No (§12.1) | Independent re-implementation of the design; small and self-contained | Download writes to a private partial path, verifies declared size, publishes atomically | Yes | Yes | Fixes silent corruption at negligible cost |
-| Declared-size accounting for photos | No — placeholder 1 MiB | Independent | Use the real media size accessors | Yes | Yes | Correct bandwidth statistics |
-| Upload attributes + thumbnail (upstream, plus our original-media study) | No (§12.2) | Independent; `image`/`zune-jpeg` are permissive | Generate thumbnail and attributes before `send_message`, keep `force_file` | Yes | Yes | Previews everywhere; ~70 ms per 12 MP image |
-| Local inventory with revisions and dirty sets (upstream `file_inventory.rs`) | No (§12.3) | Independent re-implementation | New SQLite store, high-water ids, `changed(ids)` notifications | Yes | Yes | Fewer VPN round trips; gives an indexer an invalidation signal |
+| Atomic verified downloads + partial guard (upstream `download.rs`, `atomic_fs.rs`) | **Yes** — `transfer.rs`, §12.1 | Independent re-implementation of the design; small and self-contained | Download writes to a private partial path, verifies declared size, publishes atomically | Yes | Yes | Fixes silent corruption at negligible cost |
+| Declared-size accounting for photos | **Yes** — `utils::media_declared_size` | Independent | Use the real media size accessors | Yes | Yes | Correct bandwidth statistics |
+| Upload attributes + thumbnail (upstream, plus our original-media study) | **Yes** (images and MP4 attributes) — `media_meta.rs`, §12.2 | Independent; `image`/`zune-jpeg` are permissive | Generate thumbnail and attributes before `send_message`, keep `force_file` | Yes | Yes | Previews everywhere; 131 ms measured per 12 MP image |
+| Local inventory with revisions and dirty sets (upstream `file_inventory.rs`) | **Partly** — JSON store per account and folder, `inventory.rs`, §12.3; SQLite migration still open | Independent re-implementation | JSON store now; SQLite, high-water ids and `changed(ids)` notifications next | Yes | Yes | Fewer round trips; the SQLite step is the prerequisite for search invalidation |
 | Durable transfer queue with restart recovery (upstream `transfer_engine.rs`) | No | Independent; schema ideas only | Queue table, job states, persisted flood deadlines | Yes | Needed for mobile | Transfers survive crashes and reboots |
 | Flood-wait journal (upstream `commands/flood/*`) | Partially — in-memory backoff only | Independent | Persist `FLOOD_WAIT` deadlines per scope | Yes | Yes | No thundering retries after restart |
 | fMP4 remux for `moov`-at-end (upstream `fmp4_remux.rs`) | No | Independent Rust remux preferred; FFmpeg adds size and license duties | Remux module, bounded cache, route | Yes | Yes | Playback starts without a tail fetch |
