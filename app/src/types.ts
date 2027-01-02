@@ -23,6 +23,11 @@ export interface FilePage {
     has_more: boolean;
     next_offset: number;
     total_fetched: number;
+    /**
+     * Cursor for the next page. Telegram history is fetched by message ID, so a
+     * later page never re-walks the messages already returned.
+     */
+    next_cursor?: number | null;
 }
 
 export interface TelegramFolder {

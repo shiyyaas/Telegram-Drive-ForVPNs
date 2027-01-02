@@ -175,7 +175,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     }, [sidebarWidth, inspectorWidth]);
 
     // Progressive file loading
-    const { files: allFiles, isLoading, isLoadingMore, error: filesError, refetch } = useProgressiveFiles(
+    const { files: allFiles, isLoading, isLoadingMore, error: filesError, refetch, removeFiles } = useProgressiveFiles(
         activeFolderId, !!store
     );
     const isGlobalSearch = searchTerm.trim().length > 2;
@@ -197,13 +197,24 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         enabled: !!store,
     });
 
+    const { uploadQueue, setUploadQueue, handleManualUpload, isDragging } = useFileUpload(activeFolderId, store, refetch);
+    const { downloadQueue, queueDownload, clearFinished: clearDownloads, cancelAll: cancelAllDownloads } = useFileDownload(store);
+
     const {
         handleDelete, handleBulkDelete, handleDownload, handleBulkDownload,
         handleBulkMove, handleDownloadFolder, handleGlobalSearch,
-    } = useFileOperations(activeFolderId, selectedKeys, setSelectedKeys, displayedFiles, refetch, folders);
-
-    const { uploadQueue, setUploadQueue, handleManualUpload, isDragging } = useFileUpload(activeFolderId, store, refetch);
-    const { downloadQueue, clearFinished: clearDownloads, cancelAll: cancelAllDownloads } = useFileDownload(store);
+    } = useFileOperations(
+        activeFolderId,
+        selectedKeys,
+        setSelectedKeys,
+        displayedFiles,
+        refetch,
+        folders,
+        {
+            enqueueDownload: (file, folderId) => queueDownload(file.id, file.name, folderId),
+            onRemoveLocal: removeFiles,
+        },
+    );
 
     const handleCancelAllUploads = useCallback(() => {
         setUploadQueue(cancelQueuedTransfers);

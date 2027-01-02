@@ -1,15 +1,145 @@
-use grammers_client::types::Media;
+use grammers_client::types::photo_sizes::PhotoSize;
+use grammers_client::types::{Downloadable, Media};
 use base64::{Engine as _, engine::general_purpose};
 use serde::Deserialize;
-use axum::{extract::{State, Query}, response::IntoResponse, Json, http::StatusCode};
+use axum::{extract::{State, Query}, response::{IntoResponse, Response}, Json, http::StatusCode};
+use std::path::Path;
 
+use crate::cache::{image_mime, CacheKind, CacheStore};
 use crate::commands::AppState;
-use crate::commands::utils::resolve_peer;
+use crate::commands::utils::{resolve_peer, current_account_id};
+
+/// Upper bound for a remotely requested thumbnail. Telegram previews are small;
+/// refusing larger candidates keeps bulk galleries cheap on VPN connections.
+const MAX_THUMBNAIL_BYTES: usize = 256 * 1024;
+/// Preferred largest edge for a gallery thumbnail.
+const PREFERRED_THUMBNAIL_EDGE: i32 = 320;
 
 #[derive(Deserialize)]
 pub struct GetPreviewParams {
     pub message_id: i32,
     pub folder_id: Option<i64>,
+}
+
+fn thumb_edge(size: &PhotoSize) -> i32 {
+    match size {
+        PhotoSize::Size(s) => s.width.max(s.height),
+        PhotoSize::Cached(s) => s.width.max(s.height),
+        PhotoSize::Progressive(s) => s.width.max(s.height),
+        _ => 0,
+    }
+}
+
+/// Picks the largest declared thumbnail that is not larger than the preferred
+/// edge, falling back to the smallest one above it. Inline-only variants are
+/// handled separately because they cost no bandwidth.
+fn select_thumbnail(thumbs: &[PhotoSize]) -> Option<PhotoSize> {
+    let mut best: Option<(PhotoSize, i32)> = None;
+    for thumb in thumbs {
+        let edge = thumb_edge(thumb);
+        let bytes = thumb.size();
+        if edge <= 0 || bytes == 0 || bytes > MAX_THUMBNAIL_BYTES || thumb.to_raw_input_location().is_none() {
+            continue;
+        }
+        let better = match &best {
+            None => true,
+            Some((_, current)) => match (
+                edge <= PREFERRED_THUMBNAIL_EDGE,
+                *current <= PREFERRED_THUMBNAIL_EDGE,
+            ) {
+                (true, true) => edge > *current,
+                (true, false) => true,
+                (false, true) => false,
+                (false, false) => edge < *current,
+            },
+        };
+        if better {
+            best = Some((thumb.clone(), edge));
+        }
+    }
+    best.map(|(thumb, _)| thumb)
+}
+
+fn inline_thumbnail(thumbs: &[PhotoSize]) -> Option<Vec<u8>> {
+    thumbs.iter().find_map(|thumb| thumb.to_data().filter(|bytes| !bytes.is_empty()))
+}
+
+fn thumbnails_of(media: &Media) -> Vec<PhotoSize> {
+    match media {
+        Media::Photo(photo) => photo.thumbs(),
+        Media::Document(document) => document.thumbs(),
+        Media::Sticker(sticker) => sticker.document.thumbs(),
+        _ => Vec::new(),
+    }
+}
+
+fn extension_of(media: &Media) -> String {
+    match media {
+        Media::Document(d) => {
+            let mut ext = Path::new(d.name())
+                .extension()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if ext.is_empty() {
+                ext = match d.mime_type() {
+                    Some("image/jpeg") => "jpg".to_string(),
+                    Some("image/png") => "png".to_string(),
+                    Some("video/mp4") => "mp4".to_string(),
+                    _ => "bin".to_string(),
+                };
+            }
+            ext
+        }
+        Media::Photo(_) => "jpg".to_string(),
+        _ => "bin".to_string(),
+    }
+}
+
+fn mime_for_extension(ext: &str) -> Option<&'static str> {
+    match ext {
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "png" => Some("image/png"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
+fn data_url(bytes: &[u8], fallback: Option<&'static str>) -> Option<String> {
+    let mime = image_mime(bytes).or(fallback)?;
+    Some(format!(
+        "data:{};base64,{}",
+        mime,
+        general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// Serves a cached preview: inline images, inline PDFs, or an on-disk path for
+/// formats the interface offers as a download instead of rendering.
+fn serve_cached_preview(store: &CacheStore, path: &Path, ext: &str) -> Response {
+    let lower = ext.to_lowercase();
+    match store.read(path) {
+        Some(bytes) => {
+            if let Some(url) = data_url(&bytes, mime_for_extension(&lower)) {
+                return (StatusCode::OK, Json(url)).into_response();
+            }
+            if lower == "pdf" {
+                return (
+                    StatusCode::OK,
+                    Json(format!(
+                        "data:application/pdf;base64,{}",
+                        general_purpose::STANDARD.encode(&bytes)
+                    )),
+                )
+                    .into_response();
+            }
+            (StatusCode::OK, Json(path.to_string_lossy().to_string())).into_response()
+        }
+        None => (StatusCode::INTERNAL_SERVER_ERROR, "Preview file is unreadable".to_string())
+            .into_response(),
+    }
 }
 
 pub async fn cmd_get_preview(
@@ -18,22 +148,17 @@ pub async fn cmd_get_preview(
 ) -> impl IntoResponse {
     let state = &app_state.telegram;
     let bw_state = &app_state.bandwidth;
+    let store = &app_state.cache;
     let message_id = params.message_id;
     let folder_id = params.folder_id;
 
-    let app_data_dir = std::env::var("DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::PathBuf::from("data"));
-    
-    let cache_dir = app_data_dir.join("previews");
-    if !cache_dir.exists() { let _ = std::fs::create_dir_all(&cache_dir); }
-    log::info!("Using preview cache dir: {:?}", cache_dir);
-    log::info!("Preview Request: msg_id={}", message_id);
-
     let client_opt = { state.client.lock().await.clone() };
-    if client_opt.is_none() { return (StatusCode::OK, Json("".to_string())).into_response(); }
-    let client = client_opt.unwrap();
-    
+    let client = match client_opt {
+        Some(client) => client,
+        None => return (StatusCode::OK, Json(String::new())).into_response(),
+    };
+    let account = current_account_id(&client, state).await;
+
     let peer = match resolve_peer(&client, folder_id, state).await {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
@@ -43,109 +168,65 @@ pub async fn cmd_get_preview(
         Ok(m) => m,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    let target_message = messages.into_iter().next().flatten();
-    
-    if let Some(msg) = target_message {
-        if let Some(media) = msg.media() {
-             let ext = match &media {
-                 Media::Document(d) => {
-                     let mut e = std::path::Path::new(d.name()).extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                     if e.is_empty() {
-                         if let Some(mime) = d.mime_type() {
-                              e = match mime {
-                                  "image/jpeg" => "jpg".to_string(),
-                                  "image/png" => "png".to_string(),
-                                  "video/mp4" => "mp4".to_string(),
-                                  _ => "bin".to_string(),
-                              };
-                         } else {
-                             e = "bin".to_string();
-                         }
-                     }
-                     e
-                 },
-                 Media::Photo(_) => "jpg".to_string(),
-                 _ => "bin".to_string(),
-             };
-             
-             let save_path = cache_dir.join(format!("{}.{}", message_id, ext));
-             let save_path_str = save_path.to_string_lossy().to_string();
-             
-             let file_ready = if save_path.exists() {
-                 log::info!("File ({}) exists in cache.", message_id);
-                 true
-             } else {
-                 let size = match &media {
-                    Media::Document(d) => d.size() as u64,
-                    Media::Photo(_) => 1024 * 1024,
-                    _ => 0,
-                };
-                
-                log::info!("Downloading preview... Size: {}", size);
-                if let Err(e) = bw_state.can_transfer(size) {
-                    log::warn!("Bandwidth limit hit for preview: {}", e);
-                    false
-                } else {
-                    match client.download_media(&media, &save_path_str).await {
-                        Ok(_) => {
-                            log::info!("Preview download complete.");
-                            bw_state.add_down(size);
-                            true
-                        },
-                        Err(e) => {
-                            log::error!("Preview Download Error: {}", e);
-                            false
-                        }
-                    }
-                }
-             };
+    let target_message = match messages.into_iter().next().flatten() {
+        Some(msg) => msg,
+        None => return (StatusCode::NOT_FOUND, "Message not found".to_string()).into_response(),
+    };
+    let media = match target_message.media() {
+        Some(media) => media,
+        None => return (StatusCode::NOT_FOUND, "Message has no media".to_string()).into_response(),
+    };
 
-             if file_ready {
-                 let lower_ext = ext.to_lowercase();
-                 if ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"].contains(&lower_ext.as_str()) {
-                     log::info!("Converting image to Base64...");
-                     match std::fs::read(&save_path) {
-                         Ok(bytes) => {
-                             let b64 = general_purpose::STANDARD.encode(&bytes);
-                             let mime = match lower_ext.as_str() {
-                                 "png" => "image/png",
-                                 "gif" => "image/gif",
-                                 "webp" => "image/webp",
-                                 "bmp" => "image/bmp",
-                                 "svg" => "image/svg+xml",
-                                 _ => "image/jpeg",
-                             };
-                             return (StatusCode::OK, Json(format!("data:{};base64,{}", mime, b64))).into_response();
-                         },
-                         Err(e) => {
-                             log::error!("Failed to read file for base64: {}", e);
-                             return (StatusCode::OK, Json(save_path_str)).into_response();
-                         }
-                     }
-                 }
-                 if crate::desktop::enabled() && lower_ext == "pdf" {
-                     return match std::fs::read(&save_path) {
-                         Ok(bytes) => (StatusCode::OK, Json(format!("data:application/pdf;base64,{}", general_purpose::STANDARD.encode(&bytes)))).into_response(),
-                         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-                     };
-                 }
-                 log::info!("Returning path preview: {}", save_path_str);
-                 return (StatusCode::OK, Json(save_path_str)).into_response();
-             }
-        }
+    let ext = extension_of(&media);
+    let path = store.path(CacheKind::Preview, account, folder_id, message_id, "orig", &ext);
+    if path.exists() {
+        return serve_cached_preview(store, &path, &ext);
     }
 
-    (StatusCode::INTERNAL_SERVER_ERROR, "File not found or failed to download".to_string()).into_response()
+    let size = match &media {
+        Media::Document(d) => d.size() as u64,
+        Media::Photo(_) => 1024 * 1024,
+        _ => 0,
+    };
+    if let Err(e) = bw_state.can_transfer(size) {
+        log::warn!("Bandwidth limit hit for preview: {}", e);
+        return (StatusCode::FORBIDDEN, e).into_response();
+    }
+
+    let temp = match store.temp_path(&path) {
+        Ok(path) => path,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if let Err(e) = client.download_media(&media, &temp).await {
+        let _ = std::fs::remove_file(&temp);
+        log::error!("Preview download failed: {}", e);
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    let written = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(size);
+    if let Err(e) = store.commit(&temp, &path) {
+        log::error!("Could not store preview: {}", e);
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    bw_state.add_down(written);
+    serve_cached_preview(store, &path, &ext)
 }
 
-pub async fn cmd_clean_cache() -> impl IntoResponse {
-    let app_data_dir = std::env::var("DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::PathBuf::from("data"));
-    let cache_dir = app_data_dir.join("previews");
-    if cache_dir.exists() {
-         let _ = std::fs::remove_dir_all(cache_dir);
+pub async fn cmd_clean_cache(
+    State(app_state): State<AppState>,
+) -> impl IntoResponse {
+    let store = &app_state.cache;
+    let mut failures = 0;
+    for kind in [CacheKind::Thumbnail, CacheKind::Preview] {
+        if let Err(e) = store.clear(Some(kind)) {
+            log::warn!("Could not clear {:?} cache: {}", kind, e);
+            failures += 1;
+        }
     }
+    if failures > 0 {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Some cached files could not be removed".to_string())
+            .into_response();
+    }
+    log::info!("Local preview and thumbnail caches cleared");
     (StatusCode::OK, Json(())).into_response()
 }
 
@@ -160,38 +241,30 @@ pub async fn cmd_get_thumbnail(
     Query(params): Query<GetThumbnailParams>,
 ) -> impl IntoResponse {
     let state = &app_state.telegram;
+    let bw_state = &app_state.bandwidth;
+    let store = &app_state.cache;
     let message_id = params.message_id;
     let folder_id = params.folder_id;
 
-    let app_data_dir = std::env::var("DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::PathBuf::from("data"));
-    let cache_dir = app_data_dir.join("thumbnails");
-    if !cache_dir.exists() { let _ = std::fs::create_dir_all(&cache_dir); }
-    
-    if let Ok(entries) = std::fs::read_dir(&cache_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with(&format!("{}.", message_id)) {
-                if let Ok(bytes) = std::fs::read(entry.path()) {
-                    let ext = name.rsplit('.').next().unwrap_or("jpg");
-                    let mime = match ext {
-                        "png" => "image/png",
-                        "gif" => "image/gif", 
-                        "webp" => "image/webp",
-                        _ => "image/jpeg",
-                    };
-                    let b64 = general_purpose::STANDARD.encode(&bytes);
-                    return (StatusCode::OK, Json(format!("data:{};base64,{}", mime, b64))).into_response();
-                }
-            }
-        }
-    }
-    
     let client_opt = { state.client.lock().await.clone() };
-    if client_opt.is_none() { return (StatusCode::OK, Json("".to_string())).into_response(); }
-    let client = client_opt.unwrap();
-    
+    let account = match &client_opt {
+        Some(client) => current_account_id(client, state).await,
+        None => None,
+    };
+
+    let path = store.path(CacheKind::Thumbnail, account, folder_id, message_id, "t", "img");
+    if let Some(bytes) = store.read(&path) {
+        if let Some(url) = data_url(&bytes, Some("image/jpeg")) {
+            return (StatusCode::OK, Json(url)).into_response();
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    let client = match client_opt {
+        Some(client) => client,
+        None => return (StatusCode::OK, Json(String::new())).into_response(),
+    };
+
     let peer = match resolve_peer(&client, folder_id, state).await {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
@@ -201,47 +274,82 @@ pub async fn cmd_get_thumbnail(
         Ok(m) => m,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
+    let media = match messages.into_iter().next().flatten().and_then(|msg| msg.media()) {
+        Some(media) => media,
+        None => return (StatusCode::OK, Json(String::new())).into_response(),
+    };
 
-    if let Some(Some(m)) = messages.into_iter().next() {
-        if let Some(media) = m.media() {
-            let (is_image, ext) = match &media {
-                Media::Photo(_) => (true, "jpg".to_string()),
-                Media::Document(d) => {
-                    let mime = d.mime_type().unwrap_or("");
-                    if mime.starts_with("image/") {
-                        let e = match mime {
-                            "image/png" => "png",
-                            "image/gif" => "gif",
-                            "image/webp" => "webp",
-                            _ => "jpg",
-                        };
-                        (true, e.to_string())
-                    } else {
-                        return (StatusCode::OK, Json("".to_string())).into_response();
-                    }
-                },
-                _ => return (StatusCode::OK, Json("".to_string())).into_response(),
-            };
-            
-            if is_image {
-                let save_path = cache_dir.join(format!("{}.{}", message_id, ext));
-                let save_path_str = save_path.to_string_lossy().to_string();
-                
-                if client.download_media(&media, &save_path_str).await.is_ok() {
-                    if let Ok(bytes) = std::fs::read(&save_path) {
-                        let mime = match ext.as_str() {
-                            "png" => "image/png",
-                            "gif" => "image/gif",
-                            "webp" => "image/webp",
-                            _ => "image/jpeg",
-                        };
-                        let b64 = general_purpose::STANDARD.encode(&bytes);
-                        return (StatusCode::OK, Json(format!("data:{};base64,{}", mime, b64))).into_response();
-                    }
-                }
+    let thumbs = thumbnails_of(&media);
+    if thumbs.is_empty() {
+        log::debug!("Message {} declares no thumbnail; skipping download", message_id);
+        return (StatusCode::OK, Json(String::new())).into_response();
+    }
+
+    if let Some(thumb) = select_thumbnail(&thumbs) {
+        let declared = thumb.size() as u64;
+        if let Err(e) = bw_state.can_transfer(declared) {
+            log::warn!("Bandwidth limit hit for thumbnail: {}", e);
+            return (StatusCode::OK, Json(String::new())).into_response();
+        }
+        let temp = match store.temp_path(&path) {
+            Ok(temp) => temp,
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        };
+        if let Err(e) = client.download_media(&thumb, &temp).await {
+            let _ = std::fs::remove_file(&temp);
+            log::warn!("Thumbnail download failed for message {}: {}", message_id, e);
+            return (StatusCode::OK, Json(String::new())).into_response();
+        }
+        let written = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(declared);
+        if let Err(e) = store.commit(&temp, &path) {
+            log::warn!("Could not store thumbnail for message {}: {}", message_id, e);
+            return (StatusCode::OK, Json(String::new())).into_response();
+        }
+        bw_state.add_down(written);
+        if let Some(bytes) = store.read(&path) {
+            if let Some(url) = data_url(&bytes, Some("image/jpeg")) {
+                return (StatusCode::OK, Json(url)).into_response();
             }
         }
+        return (StatusCode::OK, Json(String::new())).into_response();
     }
-    
-    (StatusCode::OK, Json("".to_string())).into_response()
+
+    // Stripped or cached thumbnails arrive inside the message itself.
+    if let Some(bytes) = inline_thumbnail(&thumbs) {
+        if let Some(url) = data_url(&bytes, Some("image/jpeg")) {
+            let _ = store.write_atomic(&path, &bytes);
+            return (StatusCode::OK, Json(url)).into_response();
+        }
+    }
+
+    log::debug!("No usable thumbnail variant for message {}", message_id);
+    (StatusCode::OK, Json(String::new())).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_known_thumbnail_extensions_to_mime_types() {
+        assert_eq!(mime_for_extension("jpg"), Some("image/jpeg"));
+        assert_eq!(mime_for_extension("png"), Some("image/png"));
+        assert_eq!(mime_for_extension("svg"), Some("image/svg+xml"));
+        assert_eq!(mime_for_extension("pdf"), None);
+        assert_eq!(mime_for_extension("mkv"), None);
+    }
+
+    #[test]
+    fn data_urls_prefer_magic_bytes_over_the_file_extension() {
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        assert_eq!(
+            data_url(png, Some("image/jpeg")).unwrap(),
+            format!("data:image/png;base64,{}", general_purpose::STANDARD.encode(png))
+        );
+        assert_eq!(data_url(b"plain", None), None);
+        assert_eq!(
+            data_url(b"plain", Some("image/svg+xml")).unwrap(),
+            format!("data:image/svg+xml;base64,{}", general_purpose::STANDARD.encode(b"plain"))
+        );
+    }
 }

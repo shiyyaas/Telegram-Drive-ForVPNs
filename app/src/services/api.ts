@@ -126,13 +126,22 @@ export const api = {
     }),
 
   // Files
-  getFiles: (folderId: number | null, offset: number = 0, limit: number = 50, signal?: AbortSignal) => {
+  getFiles: (
+    folderId: number | null,
+    offset: number = 0,
+    limit: number = 50,
+    signal?: AbortSignal,
+    cursor?: number | null,
+  ) => {
     const params = new URLSearchParams();
     if (folderId !== null && folderId !== undefined) {
       params.append('folder_id', folderId.toString());
     }
     params.append('offset', offset.toString());
     params.append('limit', limit.toString());
+    if (cursor !== null && cursor !== undefined && cursor > 0) {
+      params.append('cursor', cursor.toString());
+    }
     return fetchApi<FilePage>(`/files?${params.toString()}`, {
       method: 'GET',
       signal,

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../services/api';
-import { TelegramFile, FilePage } from '../types';
+import { TelegramFile, FilePage, getFileKey } from '../types';
 import { formatBytes } from '../utils';
 
 const FIRST_PAGE_SIZE = 50;   // Fast initial load for VPN users
@@ -18,10 +18,12 @@ function transformFile(f: FilePage['files'][0]): TelegramFile {
 
 /**
  * Progressive file loading hook optimized for VPN users.
- * 
+ *
  * Strategy:
  * 1. Fetch first 50 files immediately (renders in <2s on VPN)
- * 2. Continue loading 200 at a time in the background
+ * 2. Continue loading 200 at a time in the background using the message-ID
+ *    cursor returned by the backend, so each page costs one history request
+ *    instead of re-walking every earlier message
  * 3. Files accumulate as they arrive — no UI blocking
  * 4. Folder switch cancels in-flight loads and starts fresh
  */
@@ -60,12 +62,13 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
             if (firstPage.has_more) {
                 setIsLoadingMore(true);
                 let offset = firstPage.next_offset;
+                let cursor = firstPage.next_cursor ?? null;
                 let hasMore = true;
 
                 while (hasMore) {
                     if (session !== sessionRef.current || controller.signal.aborted) return; // Cancelled
 
-                    const page = await api.getFiles(folderId, offset, NEXT_PAGE_SIZE, controller.signal);
+                    const page = await api.getFiles(folderId, offset, NEXT_PAGE_SIZE, controller.signal, cursor);
 
                     if (session !== sessionRef.current || controller.signal.aborted) return; // Cancelled
 
@@ -76,6 +79,8 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
 
                     hasMore = page.has_more;
                     offset = page.next_offset;
+                    cursor = page.next_cursor ?? null;
+                    if (cursor === null && page.files.length === 0) break;
                 }
 
                 if (session === sessionRef.current) {
@@ -106,10 +111,17 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
         };
     }, [folderId, enabled, loadFiles]);
 
-    /** Force refresh (e.g. after upload/delete) */
+    /** Force refresh (e.g. after an upload adds new messages) */
     const refetch = useCallback(() => {
         if (enabled) loadFiles();
     }, [enabled, loadFiles]);
+
+    /** Drop files that no longer exist without reloading the whole folder. */
+    const removeFiles = useCallback((keys: string[]) => {
+        if (keys.length === 0) return;
+        const removing = new Set(keys);
+        setFiles(prev => prev.filter(file => !removing.has(getFileKey(file))));
+    }, []);
 
     return {
         files,
@@ -117,5 +129,6 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
         isLoadingMore,  // True while background pages are loading
         error,
         refetch,
+        removeFiles,
     };
 }

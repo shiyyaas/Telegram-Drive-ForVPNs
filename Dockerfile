@@ -20,6 +20,6 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libssl3 ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=backend-builder /usr/src/app/target/release/app /app/server
 COPY --from=frontend-builder /app/dist /app/dist
-ENV PORT=8550 STATIC_DIR=/app/dist DATA_DIR=/app/data
+ENV PORT=8550 HOST=0.0.0.0 STATIC_DIR=/app/dist DATA_DIR=/app/data
 EXPOSE 8550
 CMD ["/app/server"]

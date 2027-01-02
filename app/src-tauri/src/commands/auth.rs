@@ -291,7 +291,13 @@ pub async fn cmd_logout(
     *state.login_token.lock().await = None;
     *state.password_token.lock().await = None;
     *state.api_id.lock().await = None;
+    *state.account_id.lock().await = None;
     state.peer_cache.lock().await.clear();
+
+    // Cached previews and thumbnails belong to the account that just signed out.
+    if let Err(e) = app_state.cache.clear(None) {
+        log::warn!("Could not clear the local media cache on logout: {}", e);
+    }
 
     delete_session_config();
 

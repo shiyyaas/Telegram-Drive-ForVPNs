@@ -71,20 +71,32 @@ async fn stream_media(
 
                                 let mime = mime_type_from_media(&media);
 
-                                // Parse Range header for seeking support
-                                let range = parse_range_header(&req, total_size);
+                                // Photos have no declared byte size here; they are
+                                // previewed rather than streamed, so ranges are not
+                                // offered and no Content-Length is sent.
+                                let is_sized = total_size > 0;
+                                let range = if is_sized {
+                                    parse_range_header(&req, total_size)
+                                } else {
+                                    RangeResult::Full
+                                };
 
                                 return match range {
                                     RangeResult::Full => {
                                         // No Range header — stream the entire file with aggregation
                                         let stream = build_buffered_stream(client, media);
 
-                                        HttpResponse::Ok()
-                                            .insert_header(("Content-Type", mime))
-                                            .insert_header(("Content-Length", total_size.to_string()))
-                                            .insert_header(("Accept-Ranges", "bytes"))
-                                            .insert_header(("Cache-Control", "private, no-store"))
-                                            .streaming(stream)
+                                        let mut response = HttpResponse::Ok();
+                                        response.insert_header(("Content-Type", mime))
+                                            .insert_header(("Cache-Control", "private, no-store"));
+                                        if is_sized {
+                                            response
+                                                .insert_header(("Content-Length", total_size.to_string()))
+                                                .insert_header(("Accept-Ranges", "bytes"));
+                                        } else {
+                                            response.insert_header(("Accept-Ranges", "none"));
+                                        }
+                                        response.streaming(stream)
                                     }
                                     RangeResult::Partial { start, end } => {
                                         let content_length = end - start + 1;
@@ -264,6 +276,9 @@ enum RangeResult {
 
 /// Parse the `Range: bytes=start-end` header.
 fn parse_range_header(req: &HttpRequest, total_size: u64) -> RangeResult {
+    if total_size == 0 {
+        return RangeResult::Full;
+    }
     let header = match req.headers().get("Range") {
         Some(h) => match h.to_str() {
             Ok(s) => s,
@@ -315,6 +330,7 @@ fn parse_range_header(req: &HttpRequest, total_size: u64) -> RangeResult {
 fn mime_type_from_media(media: &Media) -> String {
     match media {
         Media::Document(d) => d.mime_type().unwrap_or("application/octet-stream").to_string(),
+        Media::Photo(_) => "image/jpeg".to_string(),
         _ => "application/octet-stream".to_string(),
     }
 }

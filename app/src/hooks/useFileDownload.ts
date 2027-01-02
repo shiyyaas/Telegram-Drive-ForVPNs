@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { toast } from 'sonner';
-import { DownloadItem, TelegramFile, cancelQueuedTransfers } from '../types';
+import { DownloadItem, cancelQueuedTransfers } from '../types';
 import type { Store } from '../utils/store';
 
 export function useFileDownload(store: Store | null) {
@@ -69,21 +69,6 @@ export function useFileDownload(store: Store | null) {
         setDownloadQueue(prev => [...prev, newItem]);
     };
 
-    const queueBulkDownload = async (files: TelegramFile[], folderId: number | null) => {
-        for (const file of files) {
-            const newItem: DownloadItem = {
-                id: Math.random().toString(36).substring(2, 9),
-                messageId: file.id,
-                filename: file.name,
-                folderId,
-                status: 'pending'
-            };
-            setDownloadQueue(prev => [...prev, newItem]);
-        }
-
-        toast.info(`Queued ${files.length} files for download`);
-    };
-
     const clearFinished = () => {
         setDownloadQueue(q => q.filter(i => i.status !== 'success' && i.status !== 'error'));
     };
@@ -95,7 +80,6 @@ export function useFileDownload(store: Store | null) {
     return {
         downloadQueue,
         queueDownload,
-        queueBulkDownload,
         clearFinished,
         cancelAll
     };

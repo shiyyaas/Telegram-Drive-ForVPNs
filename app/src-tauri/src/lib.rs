@@ -1,6 +1,8 @@
 pub mod models;
 pub mod commands;
 pub mod bandwidth;
+pub mod cache;
+pub mod guard;
 pub mod server;
 pub mod desktop;
 
@@ -21,9 +23,11 @@ use commands::{TelegramState, AppState};
 use bandwidth::BandwidthManager;
 
 pub fn create_router(telegram_state: TelegramState, bw_manager: Arc<BandwidthManager>) -> Router {
+    let cache_store = Arc::new(cache::CacheStore::new(&data_dir()));
     let app_state = AppState {
         telegram: telegram_state,
         bandwidth: bw_manager,
+        cache: cache_store,
     };
 
     let api_router = Router::new()
@@ -68,8 +72,16 @@ pub fn create_router(telegram_state: TelegramState, bw_manager: Arc<BandwidthMan
     if desktop::enabled() {
         router.layer(axum::middleware::from_fn(desktop::guard))
     } else {
-        router.layer(CorsLayer::permissive())
+        router
+            .layer(axum::middleware::from_fn(guard::local_only))
+            .layer(CorsLayer::permissive())
     }
+}
+
+pub fn data_dir() -> std::path::PathBuf {
+    std::env::var("DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("data"))
 }
 
 pub fn init_telegram_state() -> TelegramState {
@@ -82,5 +94,6 @@ pub fn init_telegram_state() -> TelegramState {
         runner_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         peer_cache: Arc::new(Mutex::new(HashMap::new())),
         proxy_url: Arc::new(Mutex::new(None)),
+        account_id: Arc::new(Mutex::new(None)),
     }
 }

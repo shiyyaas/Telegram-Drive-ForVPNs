@@ -84,6 +84,31 @@ pub async fn cmd_get_bandwidth(
     axum::response::Json(app_state.bandwidth.get_stats())
 }
 
+/// Returns the authenticated account ID for local cache scoping.
+///
+/// Resolved once per session and reused; a failed lookup returns `None`, which
+/// routes the caller to the shared anonymous cache bucket.
+pub async fn current_account_id(client: &Client, state: &TelegramState) -> Option<i64> {
+    {
+        let cached = state.account_id.lock().await;
+        if let Some(id) = *cached {
+            return Some(id);
+        }
+    }
+    match client.get_me().await {
+        Ok(me) => {
+            let id = me.raw.id();
+            log::info!("Authenticated account id resolved for cache scoping: {}", id);
+            *state.account_id.lock().await = Some(id);
+            Some(id)
+        }
+        Err(e) => {
+            log::warn!("Could not resolve account id: {}", e);
+            None
+        }
+    }
+}
+
 pub fn map_error(e: impl std::fmt::Display) -> String {
     let err_str = e.to_string();
     if err_str.contains("FLOOD_WAIT") {

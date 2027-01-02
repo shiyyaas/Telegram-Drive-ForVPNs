@@ -20,7 +20,14 @@ async fn run(desktop_mode: bool, no_browser: bool, parent_stdin: bool) -> Result
     let port = if desktop_mode { desktop::PORT } else {
         std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(8550)
     };
-    let addr = if desktop_mode { format!("127.0.0.1:{port}") } else { format!("0.0.0.0:{port}") };
+    // Loopback by default. Containers and reverse proxies that must accept
+    // remote clients opt in explicitly with HOST=0.0.0.0.
+    let host = if desktop_mode {
+        "127.0.0.1".to_string()
+    } else {
+        std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
+    };
+    let addr = format!("{host}:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let state_for_actix = Arc::new(telegram_state.clone());
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();

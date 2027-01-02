@@ -37,6 +37,9 @@ pub struct FilePage {
     pub has_more: bool,
     pub next_offset: i32,
     pub total_fetched: i32,
+    /// Message ID to resume from. Telegram history is fetched by cursor, so the
+    /// client never has to walk earlier pages again.
+    pub next_cursor: Option<i32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

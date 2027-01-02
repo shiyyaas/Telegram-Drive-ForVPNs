@@ -10,6 +10,7 @@ use crate::bandwidth::BandwidthManager;
 pub struct AppState {
     pub telegram: TelegramState,
     pub bandwidth: Arc<BandwidthManager>,
+    pub cache: Arc<crate::cache::CacheStore>,
 }
 
 #[derive(Clone)]
@@ -22,6 +23,8 @@ pub struct TelegramState {
     pub runner_count: Arc<std::sync::atomic::AtomicU32>,
     pub peer_cache: Arc<Mutex<HashMap<i64, Peer>>>,
     pub proxy_url: Arc<Mutex<Option<String>>>,
+    /// Authenticated Telegram user ID, used to scope local caches and derived data.
+    pub account_id: Arc<Mutex<Option<i64>>>,
 }
 
 pub mod auth;

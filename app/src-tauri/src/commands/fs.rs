@@ -377,6 +377,8 @@ pub struct GetFilesParams {
   pub folder_id: Option<i64>,
   pub offset: Option<i32>,
   pub limit: Option<i32>,
+  /// Message ID returned as `next_cursor` by the previous page.
+  pub cursor: Option<i32>,
 }
 
 pub async fn cmd_get_files(
@@ -385,8 +387,9 @@ pub async fn cmd_get_files(
 ) -> impl IntoResponse {
   let state = &app_state.telegram;
   let folder_id = params.folder_id;
-  let offset = params.offset.unwrap_or(0);
-  let limit = params.limit.unwrap_or(50).min(500);
+  let offset = params.offset.unwrap_or(0).max(0);
+  let limit = params.limit.unwrap_or(50).clamp(1, 500);
+  let cursor = params.cursor.filter(|c| *c > 0);
 
   let client_opt = { state.client.lock().await.clone() };
   if client_opt.is_none() {
@@ -396,6 +399,7 @@ pub async fn cmd_get_files(
       has_more: false,
       next_offset: 0,
       total_fetched: 0,
+      next_cursor: None,
     })).into_response();
   }
   let client = client_opt.unwrap();
@@ -403,32 +407,35 @@ pub async fn cmd_get_files(
     Ok(p) => p,
     Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
   };
-  let mut msgs = client.iter_messages(&peer);
 
-  let mut skipped = 0;
-  while skipped < offset {
-    match msgs.next().await {
-      Ok(Some(_)) => skipped += 1,
-      Ok(None) => {
-        return (StatusCode::OK, Json(FilePage {
-          files: Vec::new(),
-          has_more: false,
-          next_offset: offset,
-          total_fetched: 0,
-        })).into_response();
-      },
-      Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+  // Cursor requests continue from the last message of the previous page, so a
+  // page near the end of a large folder does not re-fetch everything above it.
+  let mut msgs = client.iter_messages(&peer);
+  if let Some(cursor) = cursor {
+    msgs = msgs.offset_id(cursor);
+  }
+
+  if cursor.is_none() {
+    let mut skipped = 0;
+    while skipped < offset {
+      match msgs.next().await {
+        Ok(Some(_)) => skipped += 1,
+        Ok(None) => break,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+      }
     }
   }
 
   let mut files = Vec::new();
   let mut messages_seen = 0;
   let mut hit_end = false;
+  let mut last_consumed: Option<i32> = None;
 
   while (files.len() as i32) < limit {
     match msgs.next().await {
       Ok(Some(msg)) => {
         messages_seen += 1;
+        last_consumed = Some(msg.id());
         if let Some(doc) = msg.media() {
           let (name, size, mime, ext) = match doc {
             Media::Document(d) => {
@@ -467,6 +474,7 @@ pub async fn cmd_get_files(
     has_more: !hit_end,
     next_offset: offset + messages_seen,
     total_fetched: fetched_count,
+    next_cursor: last_consumed,
   })).into_response()
 }
 
