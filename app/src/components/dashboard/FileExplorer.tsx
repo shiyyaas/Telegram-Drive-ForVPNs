@@ -559,7 +559,7 @@ export const FileExplorer = memo(function FileExplorer({
                             ))}
                         </div>
                     )
-                ) : error ? (
+                ) : error && files.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-20 px-6 text-center">
                         <div className="w-12 h-12 rounded-xl bg-telegram-danger/10 border border-telegram-danger/20 flex items-center justify-center mb-3">
                             <AlertCircle className="w-6 h-6 text-telegram-danger" />

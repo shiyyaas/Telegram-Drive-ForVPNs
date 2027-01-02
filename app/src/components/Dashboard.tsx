@@ -3,6 +3,7 @@ import { AnimatePresence } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { toast } from 'sonner';
+import { AlertCircle } from 'lucide-react';
 
 import {
     TelegramFile, GalleryLayout, SortField, SortDirection,
@@ -178,7 +179,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     }, [sidebarWidth, inspectorWidth]);
 
     // Progressive file loading
-    const { files: allFiles, isLoading, isLoadingMore, error: filesError, refetch, removeFiles } = useProgressiveFiles(
+    const { files: allFiles, isLoading, isLoadingMore, error: filesError, pagingError, refetch, removeFiles } = useProgressiveFiles(
         activeFolderId, !!store
     );
     const isGlobalSearch = searchTerm.trim().length > 2;
@@ -658,6 +659,24 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     <div className="h-7 px-3.5 border-t border-telegram-border bg-telegram-surface text-[11px] text-telegram-subtext flex items-center gap-2 shrink-0">
                         <div className="w-3 h-3 border-2 border-telegram-primary border-t-transparent rounded-full animate-spin" />
                         <span>Loading more items… ({allFiles.length} loaded)</span>
+                    </div>
+                )}
+
+                {pagingError && !isLoadingMore && (
+                    <div
+                        role="status"
+                        className="h-7 px-3.5 border-t border-telegram-border bg-telegram-surface text-[11px] text-telegram-subtext flex items-center gap-2 shrink-0"
+                        title={pagingError}
+                    >
+                        <AlertCircle className="w-3.5 h-3.5 text-telegram-danger shrink-0" />
+                        <span className="truncate">Stopped loading more items. {allFiles.length} item(s) shown.</span>
+                        <button
+                            type="button"
+                            onClick={refetch}
+                            className="ml-auto h-5 px-2 rounded text-[11px] font-medium text-telegram-primary hover:bg-telegram-primary-soft transition-colors shrink-0"
+                        >
+                            Reload folder
+                        </button>
                     </div>
                 )}
             </main>

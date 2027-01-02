@@ -91,8 +91,10 @@ No dependency change and no Grammers upgrade was required.
 
 ### Bounds
 
-- `MAX_CACHE_BYTES = 512 MiB`, enforced every 64 writes by `enforce_limit`, which deletes least-recently-modified entries first.
-- Deleting previews and thumbnails is a single `clear(Some(kind))` call from the settings dialog; logout calls `clear(None)`.
+- `MAX_CACHE_BYTES = 512 MiB`. The store keeps a running byte total, primed once from disk, so a write costs one metadata check instead of a directory walk.
+- Every 64 writes the total is compared with the budget. Only when it is exceeded does `enforce_limit` walk the tree, which it needs anyway to order entries by modification time, then deletes least-recently-modified entries first.
+- In-flight `.part-…` downloads are excluded from the total and are never eviction candidates, so a sweep cannot delete a transfer that is still running.
+- Deleting previews and thumbnails is a single `clear(Some(kind))` call from the settings dialog; logout calls `clear(None)`. Both reset the tracked total.
 
 ### Selection policy
 
@@ -130,7 +132,8 @@ The endpoint still returns a `data:` URL string, which the existing `thumbnailSt
 
 ### Verified
 
-- `cargo test --locked` (local, debug profile): 11 tests pass, including cache path scoping across accounts/peers, identifier sanitisation, atomic write/read/clear round-trip, oldest-first eviction, MIME detection, request-guard decisions, and data-URL magic-byte preference.
+- `cargo test --locked` (local, debug profile): 18 tests pass, including cache path scoping across accounts/peers, identifier sanitisation, atomic write/read/clear round-trip, oldest-first eviction, tracked-byte accounting across writes, replacement, restart and clearing, survival of in-flight downloads during eviction, thumbnail variant selection, MIME detection, request-guard decisions, and data-URL magic-byte preference.
+- Writing those tests found two real defects before release: the priming walk counted the write it belonged to (so the total drifted upward), and `.part` downloads were both counted and eligible for eviction while a transfer was still running. Both are fixed and covered by tests.
 - `npm test` (local): 7 tests pass, including the new gallery navigation suite (wrapping, composite identity, no self-return).
 - `cargo check --locked`: clean for the crate and its Grammers dependency set.
 - GitHub Actions `Validate application` on the implementation commit: success (frontend tests, frontend build, locked Rust tests, locked Rust release build).
@@ -150,7 +153,7 @@ The 2.5 MB and 15 KB figures are illustrative placeholders for planning, not mea
 
 1. **Base64 transport.** A 15 KB thumbnail crosses the loopback API as ~20 KB of JSON, and the webview decodes it on the main thread. A binary endpoint (`GET /api/thumbnails/{folder}/{message}` returning `image/jpeg` with `ETag` and `Cache-Control: private, max-age`) would remove the third of overhead and allow the browser cache to serve repeats. Requires changes in `api.ts`, `thumbnailStore.ts`, and `FileCard`/`FileListItem`.
 2. **No conditional requests or negative caching.** A file with no usable thumbnail is asked for again on the next mount. A short-lived "no thumbnail" marker would avoid repeat round trips.
-3. **Eviction walks the whole cache tree** every 64 writes. With the 512 MiB bound this is acceptable, but a running byte counter would keep sweeps cheap at very large entry counts. Not measured here.
+3. **The tracked byte total is authoritative only while this process owns the directory.** Files deleted outside the application are noticed on the next over-budget walk or on the next start. This is deliberate: it avoids a metadata storm on every write. The eviction sweep cost itself is not benchmarked on the target hardware.
 4. **Progressive variants are skipped** in favour of a `Size` variant. Decoding `photoSizeProgressive` would allow slightly smaller transfers on some media.
 5. **Inline stripped thumbnails are stored at their native tiny size.** They are used for display, not for AI features; AI-SEARCH-RESEARCH.md already states they are too small to index.
 6. **AI indexing is still not implemented.** The prerequisites (real thumbnails, scoped cache, bounded disk use) now exist, but no model has been downloaded, no dataset evaluated, and no retrieval quality measured. The roadmap in AI-SEARCH-RESEARCH.md remains a proposal.

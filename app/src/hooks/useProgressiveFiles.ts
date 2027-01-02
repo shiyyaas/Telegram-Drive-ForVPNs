@@ -32,6 +32,8 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
     const [isLoading, setIsLoading] = useState(false);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [error, setError] = useState<Error | null>(null);
+    // A failed background page must not replace the files already on screen.
+    const [pagingError, setPagingError] = useState<string | null>(null);
 
     // Track the current load session & AbortController so we cancel stale requests on folder switch
     const sessionRef = useRef(0);
@@ -44,6 +46,7 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
         const session = ++sessionRef.current;
         setFiles([]);
         setError(null);
+        setPagingError(null);
         setIsLoading(true);
         setIsLoadingMore(false);
 
@@ -68,7 +71,17 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
                 while (hasMore) {
                     if (session !== sessionRef.current || controller.signal.aborted) return; // Cancelled
 
-                    const page = await api.getFiles(folderId, offset, NEXT_PAGE_SIZE, controller.signal, cursor);
+                    let page: FilePage;
+                    try {
+                        page = await api.getFiles(folderId, offset, NEXT_PAGE_SIZE, controller.signal, cursor);
+                    } catch (pageError) {
+                        if (controller.signal.aborted || session !== sessionRef.current) return;
+                        // Keep the pages already loaded and let the user retry.
+                        setPagingError(
+                            pageError instanceof Error ? pageError.message : String(pageError),
+                        );
+                        break;
+                    }
 
                     if (session !== sessionRef.current || controller.signal.aborted) return; // Cancelled
 
@@ -128,6 +141,7 @@ export function useProgressiveFiles(folderId: number | null, enabled: boolean) {
         isLoading,      // True only during first page load
         isLoadingMore,  // True while background pages are loading
         error,
+        pagingError,    // Background page failure; loaded files stay usable
         refetch,
         removeFiles,
     };

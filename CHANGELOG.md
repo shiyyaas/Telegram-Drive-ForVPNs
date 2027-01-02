@@ -11,8 +11,15 @@
 - **Shortcut Reference** - A keyboard shortcut dialog opens with `?` or the toolbar keyboard button and lists selection, navigation, and action shortcuts.
 - **Transfer Queue Downloads** - Download, bulk download, and "download folder" actions now enqueue into the transfer tray instead of blocking on a modal request.
 
+### Performance
+
+- Cache size checks use a tracked byte total instead of walking the whole cache directory every 64 writes; the walk now runs only when the budget is actually exceeded.
+- Temporary `.part` downloads are excluded from the cache total and can no longer be deleted by an eviction sweep while a transfer is running.
+
 ### Bug Fixes
 
+- A folder page that fails midway no longer replaces the files already on screen. The gallery keeps what loaded, reports that loading stopped, and offers a reload.
+- Moving a selection that spans several source folders no longer leaves the gallery showing files that were already moved successfully; groups that failed stay selected and are reported.
 - Cached media is cleared on logout and by the settings cache action for both previews and thumbnails, so a second account on the same machine cannot read the previous account's files.
 - Preview responses detect the MIME type from file contents, and PDF previews are inlined in browser builds as well as desktop builds.
 - Streaming a photo without a declared byte size no longer computes an invalid range or Content-Length.

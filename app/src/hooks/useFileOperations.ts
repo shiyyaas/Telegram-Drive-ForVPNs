@@ -154,14 +154,12 @@ export function useFileOperations(
 
         // Group files by their actual source folder so global search selections move safely
         const grouped = new Map<number | null, number[]>();
-        const movedKeys: string[] = [];
         for (const file of targetFiles) {
             const sourceFolderId = resolveFileFolderId(file, activeFolderId);
             if (sourceFolderId === targetFolderId) continue;
             const list = grouped.get(sourceFolderId) || [];
             list.push(file.id);
             grouped.set(sourceFolderId, list);
-            movedKeys.push(getFileKey(file));
         }
 
         if (grouped.size === 0) {
@@ -170,26 +168,45 @@ export function useFileOperations(
             return;
         }
 
-        try {
-            let movedCount = 0;
-            const confirmedKeys: string[] = [];
-            for (const [sourceFolderId, ids] of grouped.entries()) {
+        let movedCount = 0;
+        let failedGroups = 0;
+        const confirmedKeys: string[] = [];
+        const failedKeys: string[] = [];
+        for (const [sourceFolderId, ids] of grouped.entries()) {
+            try {
                 await api.moveFiles(ids, sourceFolderId, targetFolderId);
-                movedCount += ids.length;
-                const ids_set = new Set(ids);
+            } catch {
+                failedGroups += 1;
+                const failedIds = new Set(ids);
                 for (const file of targetFiles) {
-                    if (resolveFileFolderId(file, activeFolderId) === sourceFolderId && ids_set.has(file.id)) {
-                        confirmedKeys.push(getFileKey(file));
+                    if (resolveFileFolderId(file, activeFolderId) === sourceFolderId && failedIds.has(file.id)) {
+                        failedKeys.push(getFileKey(file));
                     }
                 }
+                continue;
             }
-            toast.success(`Moved ${movedCount} file(s).`);
-            afterMutation(confirmedKeys.length > 0 ? confirmedKeys : movedKeys);
-            setSelectedKeys([]);
-            if (onSuccess) onSuccess();
-        } catch {
-            toast.error('Failed to move files');
+            movedCount += ids.length;
+            const movedIds = new Set(ids);
+            for (const file of targetFiles) {
+                if (resolveFileFolderId(file, activeFolderId) === sourceFolderId && movedIds.has(file.id)) {
+                    confirmedKeys.push(getFileKey(file));
+                }
+            }
         }
+
+        if (movedCount > 0) {
+            toast.success(`Moved ${movedCount} file(s).`);
+        }
+        if (failedGroups > 0) {
+            toast.error(`Failed to move ${failedKeys.length} file(s). They stay selected.`);
+        }
+        // Groups that already succeeded must leave the gallery even when a later
+        // group failed, otherwise the list shows files that no longer exist here.
+        if (confirmedKeys.length > 0) {
+            afterMutation(confirmedKeys);
+        }
+        setSelectedKeys(failedKeys);
+        if (failedGroups === 0 && onSuccess) onSuccess();
     }, [getSelectedFiles, activeFolderId, afterMutation, setSelectedKeys, folders]);
 
     const handleDownloadFolder = useCallback(async () => {
