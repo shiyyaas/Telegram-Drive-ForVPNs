@@ -30,34 +30,60 @@ fn thumb_edge(size: &PhotoSize) -> i32 {
     }
 }
 
-/// Picks the largest declared thumbnail that is not larger than the preferred
-/// edge, falling back to the smallest one above it. Inline-only variants are
-/// handled separately because they cost no bandwidth.
-fn select_thumbnail(thumbs: &[PhotoSize]) -> Option<PhotoSize> {
-    let mut best: Option<(PhotoSize, i32)> = None;
-    for thumb in thumbs {
-        let edge = thumb_edge(thumb);
-        let bytes = thumb.size();
-        if edge <= 0 || bytes == 0 || bytes > MAX_THUMBNAIL_BYTES || thumb.to_raw_input_location().is_none() {
+/// Declared properties of one thumbnail variant, separated from the Telegram
+/// types so the selection policy can be tested without a network client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Candidate {
+    edge: i32,
+    bytes: usize,
+    downloadable: bool,
+}
+
+/// Returns the index of the largest variant whose edge does not exceed the
+/// preferred edge, or of the smallest variant above it when none is small
+/// enough. Undownloadable, empty and oversized variants are ignored.
+fn choose_variant(candidates: &[Candidate]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if candidate.edge <= 0
+            || candidate.bytes == 0
+            || candidate.bytes > MAX_THUMBNAIL_BYTES
+            || !candidate.downloadable
+        {
             continue;
         }
-        let better = match &best {
+        let better = match best {
             None => true,
-            Some((_, current)) => match (
-                edge <= PREFERRED_THUMBNAIL_EDGE,
-                *current <= PREFERRED_THUMBNAIL_EDGE,
-            ) {
-                (true, true) => edge > *current,
-                (true, false) => true,
-                (false, true) => false,
-                (false, false) => edge < *current,
-            },
+            Some(current) => {
+                let current = candidates[current];
+                match (
+                    candidate.edge <= PREFERRED_THUMBNAIL_EDGE,
+                    current.edge <= PREFERRED_THUMBNAIL_EDGE,
+                ) {
+                    (true, true) => candidate.edge > current.edge,
+                    (true, false) => true,
+                    (false, true) => false,
+                    (false, false) => candidate.edge < current.edge,
+                }
+            }
         };
         if better {
-            best = Some((thumb.clone(), edge));
+            best = Some(index);
         }
     }
-    best.map(|(thumb, _)| thumb)
+    best
+}
+
+fn select_thumbnail(thumbs: &[PhotoSize]) -> Option<PhotoSize> {
+    let candidates: Vec<Candidate> = thumbs
+        .iter()
+        .map(|thumb| Candidate {
+            edge: thumb_edge(thumb),
+            bytes: thumb.size(),
+            downloadable: thumb.to_raw_input_location().is_some(),
+        })
+        .collect();
+    choose_variant(&candidates).map(|index| thumbs[index].clone())
 }
 
 fn inline_thumbnail(thumbs: &[PhotoSize]) -> Option<Vec<u8>> {
@@ -338,6 +364,41 @@ mod tests {
         assert_eq!(mime_for_extension("svg"), Some("image/svg+xml"));
         assert_eq!(mime_for_extension("pdf"), None);
         assert_eq!(mime_for_extension("mkv"), None);
+    }
+
+    fn candidate(edge: i32, bytes: usize, downloadable: bool) -> Candidate {
+        Candidate { edge, bytes, downloadable }
+    }
+
+    #[test]
+    fn thumbnail_policy_prefers_the_largest_variant_within_the_preferred_edge() {
+        let variants = [
+            candidate(100, 3_000, true),
+            candidate(320, 15_000, true),
+            candidate(800, 120_000, true),
+            candidate(1280, 400_000, true),
+        ];
+        assert_eq!(choose_variant(&variants), Some(1));
+    }
+
+    #[test]
+    fn thumbnail_policy_uses_the_smallest_variant_when_all_are_too_large() {
+        let variants = [candidate(1280, 400_000, true), candidate(800, 120_000, true)];
+        assert_eq!(choose_variant(&variants), Some(1));
+    }
+
+    #[test]
+    fn thumbnail_policy_rejects_oversized_undownloadable_and_empty_variants() {
+        let variants = [
+            candidate(320, 0, true),
+            candidate(0, 4_000, true),
+            candidate(320, MAX_THUMBNAIL_BYTES + 1, true),
+            candidate(320, 9_000, false),
+            candidate(160, 5_000, true),
+        ];
+        assert_eq!(choose_variant(&variants), Some(4));
+        assert_eq!(choose_variant(&[]), None);
+        assert_eq!(choose_variant(&[candidate(320, 9_000, false)]), None);
     }
 
     #[test]
