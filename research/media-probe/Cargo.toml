@@ -12,3 +12,6 @@ fast_image_resize = "6"
 kamadak-exif = "0.6"
 little_exif = "0.6"
 mp4parse = "0.17"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

@@ -66,7 +66,23 @@ fn number(args: &[String], name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
+/// Peak resident set size in kibibytes, as reported by the OS.
+#[cfg(windows)]
+fn peak_rss_kib() -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok != 0 {
+        counters.PeakWorkingSetSize as u64 / 1024
+    } else {
+        0
+    }
+}
+
 /// Peak resident set size in kibibytes, as reported by the kernel.
+#[cfg(not(windows))]
 fn peak_rss_kib() -> u64 {
     fs::read_to_string("/proc/self/status")
         .ok()

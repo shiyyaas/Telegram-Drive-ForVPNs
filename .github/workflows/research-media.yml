@@ -60,8 +60,8 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y fixtures/large-faststart.mp4
-          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -y fixtures/large-moov-end.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y fixtures/video-large-faststart.mp4
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p -y fixtures/video-large-moov-end.mp4
 
       - name: Measure
         working-directory: research/media-probe

@@ -1,5 +1,5 @@
 target/
 fixtures/*.jpg
-fixtures/large-*.mp4
+fixtures/video-large-*.mp4
 results.jsonl
 env.txt
