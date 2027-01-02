@@ -1,0 +1,116 @@
+name: Publish approved v1.2.0 after validation
+
+on:
+  push:
+    branches: [release/v1.2.0]
+    paths:
+      - '.github/workflows/publish-v1.2.0.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-telegram-drive-v1.2.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_SHA: da30565f33243a96806be787ae62a74f2a64a747
+      BUILD_RUN: "53255397907"
+      VALIDATE_RUN: "53255398156"
+      PACKAGE_RUN: "53255397911"
+      VERSION: "1.2.0"
+      ARTIFACT_NAME: TelegramDrive-Tauri-Windows-x64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Wait for exact approved build and all validation workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 150); do
+            all_done=true
+            for spec in "$BUILD_RUN:.github/workflows/tauri-desktop.yml" "$VALIDATE_RUN:.github/workflows/ci.yml" "$PACKAGE_RUN:.github/workflows/windows-package.yml"; do
+              run="${spec%%:*}"
+              path="${spec#*:}"
+              result=$(gh api "repos/$GH_REPO/actions/runs/$run")
+              jq -e --arg sha "$BUILD_SHA" --arg repo "$GH_REPO" --arg path "$path" '.head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .path == $path and .event == "push"' <<< "$result" >/dev/null
+              status=$(jq -r '.status' <<< "$result")
+              if [[ "$status" == "completed" ]]; then
+                jq -e '.conclusion == "success"' <<< "$result" >/dev/null || { echo "Validation failed: $run"; exit 1; }
+              else
+                all_done=false
+              fi
+            done
+            if [[ "$all_done" == true ]]; then exit 0; fi
+            sleep 20
+          done
+          echo 'Timed out waiting for successful validation'
+          exit 1
+      - name: Verify source and installer provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          target=$(git rev-parse FETCH_HEAD)
+          git merge-base --is-ancestor "$BUILD_SHA" "$target"
+          changed="$(git diff --name-only "$BUILD_SHA" "$target")"
+          [[ -z "$changed" || "$changed" == 'desktop/src-tauri/Cargo.lock' ]]
+          [[ "$(git show "$BUILD_SHA:desktop/src-tauri/tauri.conf.json" | jq -er '.version')" == "$VERSION" ]]
+          artifact=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/artifacts?name=$ARTIFACT_NAME" | jq -ec --arg name "$ARTIFACT_NAME" --arg sha "$BUILD_SHA" --argjson run "$BUILD_RUN" '[.artifacts[] | select(.name == $name and .expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha)] | if length == 1 then .[0] else error("Expected exactly one verified installer artifact") end')
+          artifact_id=$(jq -er '.id' <<< "$artifact")
+          digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$artifact")
+          gh run download "$BUILD_RUN" --name Tauri-Cargo-lock --dir "$RUNNER_TEMP/verified-lock"
+          git show "$target:desktop/src-tauri/Cargo.lock" > "$RUNNER_TEMP/target-Cargo.lock"
+          cmp "$RUNNER_TEMP/verified-lock/Cargo.lock" "$RUNNER_TEMP/target-Cargo.lock"
+          jq -n --arg version "$VERSION" --arg build "$BUILD_SHA" --arg target "$target" --argjson run "$BUILD_RUN" --argjson id "$artifact_id" --arg name "$ARTIFACT_NAME" --arg digest "$digest" '{version:$version,build_commit:$build,release_commit:$target,workflow_run_id:$run,artifact_id:$id,artifact_name:$name,artifact_digest:$digest}' > "$RUNNER_TEMP/release-manifest.json"
+          echo "SOURCE_COMMIT=$target" >> "$GITHUB_ENV"
+      - name: Verify installer checksum and prepare release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/downloaded" "$RUNNER_TEMP/release-assets"
+          gh run download "$BUILD_RUN" --name "$ARTIFACT_NAME" --dir "$RUNNER_TEMP/downloaded"
+          cd "$RUNNER_TEMP/downloaded"
+          [[ "$(find . -maxdepth 1 -type f | wc -l)" == 2 && -s SHA256SUMS.txt ]]
+          mapfile -d '' -t installers < <(find . -maxdepth 1 -type f -name '*.exe' -printf '%f\0')
+          [[ "${#installers[@]}" == 1 ]]
+          installer="${installers[0]}"
+          [[ -s "$installer" ]]
+          [[ "$(tr -d '\r' < SHA256SUMS.txt)" == "$(sha256sum -- "$installer")" ]]
+          dest="TelegramDrive-$VERSION-windows-x64-setup.exe"
+          cp -- "$installer" "$RUNNER_TEMP/release-assets/$dest"
+          cd "$RUNNER_TEMP/release-assets"
+          sha256sum -- "$dest" > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Record verified release manifest and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then echo 'Release already exists'; exit 1; fi
+          [[ -z "$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")" ]]
+          cp release/tauri-windows-notes.md "$RUNNER_TEMP/release-notes.md"
+          git switch --detach "$SOURCE_COMMIT"
+          cp "$RUNNER_TEMP/release-manifest.json" release/tauri-windows.json
+          cp "$RUNNER_TEMP/release-notes.md" release/tauri-windows-notes.md
+          git add release/tauri-windows.json release/tauri-windows-notes.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Record verified Telegram Drive v$VERSION release"
+          git push origin HEAD:main
+          gh release create "$tag" --target "$SOURCE_COMMIT" \
+            --title "Telegram Drive v$VERSION (Visual Workspace)" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --latest \
+            "$RUNNER_TEMP/release-assets/TelegramDrive-$VERSION-windows-x64-setup.exe" \
+            "$RUNNER_TEMP/release-assets/SHA256SUMS.txt"
+          gh release view "$tag" --json url,isDraft,isPrerelease,assets
