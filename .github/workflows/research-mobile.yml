@@ -212,12 +212,16 @@ jobs:
         run: |
           set -x
           SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "system-images;android-34;google_apis;x86_64" >/dev/null 2>&1
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "system-images;android-34;google_apis;x86_64" >/dev/null 2>&1
+          ADB="$SDK/platform-tools/adb"
+          echo "ADB=$ADB" >> "$GITHUB_ENV"
+          "$ADB" version
           echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n research -k "system-images;android-34;google_apis;x86_64" -d pixel_6 >/dev/null 2>&1
           nohup "$SDK/emulator/emulator" -avd research -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel auto > /tmp/emulator.log 2>&1 &
-          timeout 300 adb wait-for-device
+          timeout 300 "$ADB" wait-for-device
           for i in $(seq 1 90); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+            if [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
               echo "booted after ${i} polls"
               echo "booted=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -234,20 +238,19 @@ jobs:
         shell: bash
         run: |
           set +e
-          adb install --help >/dev/null 2>&1
-          timeout 240 adb push app/src-tauri/target/x86_64-linux-android/release/app /data/local/tmp/telegram-drive
-          timeout 60 adb push research/mobile-core-spike/run-on-device.sh /data/local/tmp/run.sh
-          timeout 60 adb shell chmod 755 /data/local/tmp/telegram-drive /data/local/tmp/run.sh
-          timeout 60 adb shell sh /data/local/tmp/run.sh
+          timeout 240 "$ADB" push app/src-tauri/target/x86_64-linux-android/release/app /data/local/tmp/telegram-drive
+          timeout 60 "$ADB" push research/mobile-core-spike/run-on-device.sh /data/local/tmp/run.sh
+          timeout 60 "$ADB" shell chmod 755 /data/local/tmp/telegram-drive /data/local/tmp/run.sh
+          timeout 60 "$ADB" shell sh /data/local/tmp/run.sh
           sleep 12
-          adb forward tcp:8550 tcp:8550
-          adb forward tcp:14201 tcp:14201
+          "$ADB" forward tcp:8550 tcp:8550
+          "$ADB" forward tcp:14201 tcp:14201
           HEALTH=$(timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/health)
           STREAM=$(timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/stream-port)
           echo "health=[$HEALTH] stream=[$STREAM]"
           echo "health=$HEALTH" >> "$GITHUB_OUTPUT"
-          adb shell cat /data/local/tmp/backend.log | tail -20
-          adb shell "ps -A | grep telegram-drive"
+          timeout 60 "$ADB" shell cat /data/local/tmp/backend.log | tail -20
+          timeout 60 "$ADB" shell "ps -A | grep telegram-drive"
 
       - name: Summarise runtime
         if: always()
