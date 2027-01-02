@@ -1,134 +1,91 @@
-# AGENTS.md — Developer & AI Agent Guide
+# Agent instructions
 
-This repository contains **Telegram Drive (Optimized for VPNs)**, a desktop/web cloud storage interface for Telegram built with a **React** frontend and a **Rust** backend server.
+## Project scope and working rules
 
-This document serves as the canonical reference for AI agents and human developers working in this codebase.
+Read [CORE.md](CORE.md) before making project decisions. Follow [Design.md](Design.md) for the visual specification and consult the research index in CORE.md before proposing new features.
 
----
+- Preserve the existing React frontend, local Rust backend, Telegram integration, native Tauri desktop shell, and user data unless the owner explicitly approves a change.
+- Keep API requests centralized in `app/src/services/api.ts`. Register Rust routes in `app/src-tauri/src/lib.rs` and implement handlers in `app/src-tauri/src/commands/`.
+- Use pnpm exclusively for frontend dependency installation and scripts; use committed pnpm and Cargo lockfiles.
+- Make targeted changes. Do not introduce unrelated refactors, new dependencies, or inline source documentation without a clear need.
+- Commit and push completed work directly to `main` by default. Use a separate branch only when the owner requests it or a necessary release/protection constraint requires it; explain that constraint.
+- Preserve attribution, source files, licensed application assets, and lockfiles. Do not rewrite Git history during routine cleanup.
 
-## Workspace Structure & Component Map
+## Research policy (required)
 
-```
-.
-├── Dockerfile                  # Multi-stage Docker build for containerized server
-├── README.md                   # Root user documentation and quickstart guide
-├── AGENTS.md                   # Agent developer guide (this file)
-├── CHANGELOG.md                # Release version history
-├── app/                        # Frontend React SPA application
-│   ├── public/                 # Static assets
-│   ├── src/                    # React source code
-│   │   ├── assets/             # CSS and media resources
-│   │   ├── components/         # React UI components (Grid, PDFViewer, MediaPlayer, etc.)
-│   │   ├── context/            # React Contexts (Auth, File operations, Theme)
-│   │   ├── hooks/              # Custom hooks (e.g., useProgressiveFiles)
-│   │   ├── services/           # API services (centralized client in `api.ts`)
-│   │   ├── utils/              # Extension helpers (`fileExtensions.ts`) & utilities
-│   │   ├── App.tsx             # Main layout & router
-│   │   └── main.tsx            # Entry point
-│   ├── package.json            # Node dependencies
-│   ├── pnpm-lock.yaml          # Lockfile (pnpm required)
-│   ├── tsconfig.json           # TypeScript configuration
-│   └── vite.config.ts          # Vite bundler config
-└── app/src-tauri/              # Headless Rust backend server
-    ├── Cargo.toml              # Cargo dependencies (Axum, Actix, Grammers, Tokio)
-    ├── src/
-    │   ├── commands/           # REST API route handlers (auth, fs, files, search)
-    │   ├── bandwidth.rs        # Bandwidth throttling & monitoring
-    │   ├── lib.rs              # Router creation & state initialization
-    │   ├── main.rs             # Server binary entry point (Axum + Actix threads)
-    │   ├── models.rs           # Shared API request/response structs
-    │   └── server.rs           # Actix Web streaming server implementation
-```
+Before starting any research task, read [CORE.md](CORE.md) for the project's scope. Search the repository for related terms and read relevant studies, linked sources, documentation, code, and Git history. Check the research index and any evidence indexes that exist. If repository access is unavailable, disclose the limitation.
 
----
+- If current work fully answers the question, summarize the findings and link the relevant files. Explain why further research was unnecessary.
+- **Whenever implementation, testing, debugging, integration, or deployment becomes blocked or uncertain, investigate the issue rather than guessing or repeatedly attempting the same fix.** Check existing repository findings first, then research upstream issues, official documentation, relevant open-source implementations, and other credible evidence as needed. Document the findings, root cause or remaining uncertainty, attempted solutions, and recommended next action in GitHub. Commit and push that research even if the blocker cannot yet be resolved.
+- If evidence is missing, outdated, or disputed, or the owner requests deeper investigation, identify the gap and focus on it. Check existing open-source GitHub implementations, relevant research papers, datasets, and official documentation before proposing a new approach. Update the existing study when practical. Make a separate study for a distinct question and link it from the research index.
+- Distinguish prior findings, newly verified evidence, proposed features, and measured project results. Cite sources and describe experiment conditions; never treat a published benchmark as this project's own result.
+- For Telegram integration and file-management research, record relevant API/client versions, source and peer identifiers, data provenance, access constraints, rate limits, bandwidth, latency, failure modes, and security implications. Use synthetic or explicitly consented data when evaluating behavior.
+- For AI search, document model and runtime versions, model/dataset licenses, embedding dimensions, test datasets and ground truth, retrieval quality (such as Recall@K and nDCG), CPU/RAM use, indexing and query latency, storage, thumbnail bandwidth, and limitations. Distinguish verified retrieval results from inferred or proposed model capabilities.
+- After each research task, commit useful findings and supporting notes alongside the study. Only when they add genuine clarity or analytical value, also generate and commit supporting visuals and data such as sample images, graphs, diagrams, tables, or datasets. Store them in `docs/research/assets/<study>/` and embed or link them in the study with explanatory captions.
+- Cite each source and record reuse terms. If redistribution is restricted or unclear, link to the original and summarize the information. For original graphs, include shareable data or calculations and clearly label illustrative examples.
+- Remove credentials, personal files, private Telegram messages, session information, sensitive metadata, and confidential data from files and embedded metadata before committing.
 
-## Build Targets & Development Commands
+Apply this policy across Telegram API integration, VPN and network optimization, file management, media streaming, thumbnail acquisition and caching, local AI indexing and search, UI/UX, frontend/backend architecture, desktop packaging, security, and deployment.
 
-### Package Management Constraint
-* **Package Manager**: Use **`pnpm`** exclusively for all frontend dependency installation and Node script execution in `app/`. Do not run `npm` or `yarn`.
+## Remote builds and releases (required)
 
-### Frontend Commands (`app/`)
-* **Install dependencies**: `cd app && pnpm install`
-* **Development server**: `cd app && pnpm dev` (Runs Vite dev server on `http://localhost:1420`)
-* **Type-check & build**: `cd app && pnpm build` (Compiles static assets into `app/dist`)
-* **Preview build**: `cd app && pnpm preview`
+Run all official project builds, automated build validation, research builds, and releases remotely through GitHub Actions. Do not compile or package the project on the owner's laptop.
 
-### Backend Commands (`app/src-tauri/`)
-* **Check compilation**: `cd app/src-tauri && cargo check`
-* **Run server**: `cd app/src-tauri && cargo run` (Spawns Axum REST API on port `8550` and Actix media server on port `14201`)
-* **Run unit tests**: `cd app/src-tauri && cargo test`
-* **Build release binary**: `cd app/src-tauri && cargo build --release` (Generates binary at `app/src-tauri/target/release/app`)
+- Use the local checkout for editing, design review, and Git operations. Commit and push changes to GitHub, then trigger or monitor the relevant workflow.
+- When a component needs a new build or test target, add or extend a workflow and choose a runner suited to that target. Apply this rule to future implementation plans.
+- For application changes, verify frontend tests/build (`pnpm test`, `pnpm build` in `app/`) and locked Rust tests/build (`cargo test --locked`, `cargo build --locked --release` in `app/src-tauri/`) through Actions. Validate native packaging when affected. Documentation-only updates do not require application builds.
+- Check workflow results and logs before reporting success. Fix failures in the source or workflow, push the correction, and rerun remotely. Research and document unresolved failures.
+- Use workflow artifacts for development and research testing. Report CI results separately from live Telegram behavior, model accuracy, retrieval quality, bandwidth, and performance on the owner's hardware. Use synthetic or explicitly consented fixtures; remote CI cannot certify interactive Telegram login or real-world VPN performance.
+- Keep credentials, private datasets, sensitive files, session information, and confidential information out of public artifacts and logs.
+- Publish a release only when the owner requests one. Use verified build artifacts, matching source commits and versions, checksums, lockfiles, and successful validation; do not bypass provenance checks or overwrite existing releases.
 
-### Docker Deployment
-* **Build image**: `docker build -t telegram-drive .`
-* **Run container**: `docker run -p 127.0.0.1:8550:8550 -v telegram_data:/app/data telegram-drive`
+### Workflows and build performance
 
----
+| Workflow | Purpose |
+|---|---|
+| [Validate application](.github/workflows/ci.yml) | Linux and Windows frontend/Rust validation |
+| [Windows package](.github/workflows/windows-package.yml) | Legacy browser-based installer, portable package, and access-control smoke tests |
+| [Tauri desktop Windows](.github/workflows/tauri-desktop.yml) | Native Windows installer, startup/shutdown, WebView, and loopback smoke tests |
+| [Publish verified Tauri release](.github/workflows/publish-tauri-windows.yml) | Verify approved installer provenance and publish an explicit release |
+| [Publish verified Windows release](.github/workflows/publish-windows.yml) | Verify approved legacy package and publish an explicit release |
 
-## Network Architecture, Ports, & Environment Variables
+- Root Markdown-only and release metadata-only pushes skip automatic app validation and packaging. Manual runs and pull-request validation remain available; source and workflow changes trigger the appropriate checks.
+- CI and legacy Windows packaging share the Rust dependency cache; native builds use a separate cache covering both Rust workspaces. Only successful main-branch runs save caches. Application crates are rebuilt and tests still run.
+- Commit updated Tauri Cargo.lock when dependencies change. CI builds with the committed lockfile and does not generate or push a replacement.
+- Keep separate validation and package workflows until an artifact-sharing redesign is verified. Cache hits are not evidence of release approval.
+- Do not claim build speed improvements before comparing equivalent warm-cache and baseline runs.
 
-### Network Ports
-* **`8550`**: Axum REST API & static web server (configurable via `PORT` environment variable).
-* **`14201`**: Dedicated Actix Web server for streaming media files (audio/video).
-* **`1420`**: Vite development server port during local UI development.
+## Documentation and GitHub delivery (required)
 
-### Environment Variables
-* `PORT`: Axum web server listening port (default: `8550`).
-* `STATIC_DIR`: Path to compiled frontend dist directory (`app/dist`). When provided, Axum serves the SPA interface directly.
-* `DATA_DIR`: Directory where `telegram.session` SQLite database, `session_config.json`, and `thumbnails/` cache are stored (defaults to relative `data/` directory or `/app/data` in Docker).
-* `RUST_LOG`: Logging directive level (e.g. `info`, `debug`).
+- Format all research reports, design specifications, plans, and decision documents for comfortable reading in GitHub's rendered Markdown. Use descriptive headings, short paragraphs, clear lists, compact comparison tables, and a linked contents or section index when a document is long.
+- Give complex screens, workflows, experiments, and findings their own subsections instead of cramming essential details into very wide tables. Include sources, limitations, and clear distinctions between verified findings and proposals.
+- Keep the central research index in [CORE.md](CORE.md) current and link related documents. Check Markdown structure, internal links, and source references before reporting completion.
+- Commit and push every completed, relevant project artifact, including research notes, plans, design documentation, supporting evidence, and code, to GitHub. Do not leave requested deliverables only in chat or local files. Do not commit credentials, private user information, unlicensed assets, or unrelated files.
 
----
+## Repository map
 
-## Low-Bandwidth & VPN Optimization Paradigms
+| Path | Responsibility |
+|---|---|
+| `app/src/` | React/TypeScript UI, contexts, hooks, services, and components |
+| `app/src-tauri/` | Headless Rust backend (Axum, Actix Web, Grammers, Tokio) |
+| `desktop/src-tauri/` | Native Tauri 2 shell bundling backend and compiled frontend |
+| `packaging/windows/` | Legacy portable launcher and Inno Setup installer |
+| `.github/workflows/` | Remote validation, packaging, and release workflows |
+| `release/` | Release approval metadata, provenance, and notes |
+| `Dockerfile` | Container build definition |
+| `docs/research/assets/` | Optional, reusable research evidence and illustrations |
 
-The backend is specifically engineered for unreliable or high-latency VPN tunnels:
+### Core runtime and safety constraints
 
-1. **Multi-DC Ping & Connection Fallback**: Attempts connections across Telegram DCs 1-5 to discover the most stable data center route rather than binding to a single static IP.
-2. **Exponential Backoff & Flood Wait Handling**: Retries network requests with backoff on broken pipe / TCP reset errors, and transparently sleeps during Telegram `FLOOD_WAIT` rate limits.
-3. **O(1) In-Memory Peer Lookup**: Caches Telegram dialog and channel peers in an in-memory `HashMap`, avoiding expensive round-trip peer iteration.
-4. **Targeted Message Fetching**: Replaces linear message scanning with `get_messages_by_id` calls for direct file downloads and thumbnail extraction.
-5. **Cursor-Based Progressive Pagination**: `cmd_get_files` supports `offset` and `limit` parameters, returning `FilePage` cursor objects so the frontend can load files progressively.
-6. **Adaptive Frontend Network Polling**: Scales polling interval between 30s and 45s to minimize background VPN traffic.
+- Ports: Axum REST/static server `8550`, Actix streaming `14201`, Vite development `1420`. Desktop listeners must remain on loopback, with same-origin/client-header checks, and native remote IPC disabled. Do not expose the REST server to untrusted networks. Docker streaming requires separate validation.
+- Environment: `PORT`, `STATIC_DIR` (compiled `app/dist`), `DATA_DIR` (local sessions and caches), `RUST_LOG`. Desktop defaults to `%LOCALAPPDATA%\TelegramDrive\data`; preserve overrides and existing sessions. Never package or commit actual sessions, API credentials, personal files, previews, thumbnails, caches, or generated binaries.
+- Retain VPN optimizations: multi-DC routing fallback, exponential backoff and flood-wait handling, cached peer resolution, direct message-ID retrieval, cursor pagination, and adaptive network polling.
+- Use composite source/message identity for selection, downloads, caches, previews, and mutations; verify Drive-managed sources before destructive operations and guard against stale responses. The AI search research identifies remaining backend thumbnail/cache work — do not assume it is fixed.
+- Keep the native shell and legacy headless/browser workflow compatible with local data. Use isolated synthetic data for smoke tests. Signed automatic updates require a separate signing decision.
 
----
+## Current implementation status
 
-## Conventions for AI Assistants
-
-1. **Documentation Constraint**: Keep modifications restricted to high-level Markdown documentation files (e.g. `README.md`, `app/README.md`, `AGENTS.md`). Do **NOT** add or edit inline docstrings or comments in source code files (`.rs`, `.ts`, `.tsx`, `.js`) unless specifically requested.
-2. **Central Frontend API Service**: All API calls from React should originate or be routed through `app/src/services/api.ts`.
-3. **Central Rust Command Handlers**: API endpoints are registered in `app/src-tauri/src/lib.rs` and implemented in `app/src-tauri/src/commands/`.
-4. **Verification**: Always run `cargo test` in `app/src-tauri` and `pnpm build` in `app` after making changes to verify compilation and test integrity.
-
----
-
-## Context Progress & Implementation Status
-
-* **Client-Side Media Categorization Filter**: Implemented pure client-side media filtering (All, Videos, Photos) in `FileExplorer.tsx` using React `useMemo` caching to filter extensions (`.mp4`, `.mkv`, `.avi`, `.mov`, `.webm` for videos; `.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.heic` for photos) without triggering network re-fetches over VPN connections. Includes natural fallback state for empty filter results.
-* **Three-Pane Visual File Workspace Redesign**: Implemented `Design.md` dark charcoal (`#141416`) and light (`#F8F9FA`) tokens, resizable/collapsible `Sidebar` and `InspectorPanel`, unified `TransferTray`, `SettingsModal`, redesigned `AuthWizard` / `PreviewModal` / `MediaPlayer` / `PdfViewer` / `MoveToFolderModal` / `ConfirmContext`, and four virtualized layouts (`grid`, `justified`, `waterfall`, `list`) with thumbnail size slider.
-* **Composite Identity & Thumbnail Cache**: File identity and selection now use `getFileKey(file)` (`folder_id + id`), file mutations route through `resolveFileFolderId` and verify Drive-managed source membership (`isVerifiedDriveSource`) to block unsafe mutations on external global-search results, global search surfaces errors and aborts/guards stale responses, and `services/thumbnailCache.ts` provides LRU caching (128 entries, cleared on logout), deduplication, cancellation, and concurrency limiting (4).
-* **Verification**: Frontend builds cleanly (`pnpm build`: CSS `44.96 kB` / `8.49 kB` gzip, main chunk `559.91 kB` / `166.15 kB` gzip). Verified against synthetic 200-file Playwright regression suite (`0` unexpected console/page errors, `0` thumbnail refetches on layout switch, `12–24` DOM cards rendered across all 4 layouts, verified duplicate message ID targeting & stale search cancellation, verified `1366x768`, `1150x720`, `800x540` dark/light viewports). Local Rust toolchain is not installed in this environment; backend tests (`cargo test --locked`) and native Windows packaging run in GitHub Actions.
-
-## Repository Hygiene and Remote Builds
-
-- Keep local Telegram sessions, API credentials, personal files, previews, thumbnails, generated builds and dependency caches out of Git and remote build contexts. Use a local `DATA_DIR` outside the checkout when possible.
-- Retain source, application icons/assets, lockfiles, documentation and original-project attribution. Do not rewrite Git history as part of routine cleanup.
-- GitHub Actions validates the frontend with frozen pnpm installs and the Rust backend with locked Cargo dependencies. It does not publish releases or use personal Telegram data.
-- The Windows package workflow builds the existing headless Rust backend and React frontend together; it does not restore the obsolete Tauri packaging. Docker media streaming requires separate validation; the current REST server must not be exposed to untrusted networks.
-
-## Windows Packaging
-
-- `packaging/windows/` contains the portable launcher and per-user Inno Setup installer definition. The Windows workflow stages only compiled assets and the executable.
-- Desktop mode uses `--desktop`, fixed loopback ports, a local data directory outside the install folder, native file selection and same-origin API controls. Never package existing data or sessions.
-- Validate compilation, Rust tests, package startup, access controls and distinct data storage in CI. Actual Telegram login, uploads, downloads, PDF preview and playback require a local acceptance test. Public releases are separate from CI artifacts.
-
-## Native Windows Desktop (Tauri 2)
-
-The native shell lives in `desktop/src-tauri/` and bundles the existing headless server and compiled React frontend as resources. Do not replace the old browser-based release until native acceptance testing is complete. Desktop builds run in GitHub Actions using the committed Tauri Cargo lockfile; update and commit it with dependency changes before triggering a build. CI never generates or pushes a replacement lockfile. No signing keys or Telegram data are used for CI. Remote IPC permissions remain disabled; the local API and ordinary browser workflow are preserved. Signed automatic updates require a separate signing decision.
-
-## Build performance
-
-- Main-branch pushes containing only root Markdown or release metadata skip the application validation and legacy packaging workflows; manual runs and pull-request validation remain available. Source and workflow changes still trigger the corresponding checks.
-- CI and Windows packaging share a Rust dependency cache by toolchain, platform and Cargo dependency state. Native desktop builds use a separate cache for both Rust workspaces. Only successful main-branch runs save caches; application crates are rebuilt and tests still run. No user data, sessions or credentials are cached.
-- The locked native installer build performs compilation directly instead of first running a redundant `cargo check`. Tests, installation/startup checks, package access-control checks, checksums, lockfile artifacts and release provenance verification remain in place. Keep the separate validation and packaging workflows until a verified artifact-sharing redesign is approved; do not treat cache hits as release approval.
-- Baseline (v1.2.0, cold runner): native workflow 13m46s; app validation and legacy packaging approximately 7m each. Cache benefits require a successful warm-up and a comparable follow-up run; do not claim a speedup before measurement.
+- The redesigned workspace shipped in [v1.2.0](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.2.0), retaining Grid, Justified, Waterfall, and List views, media filters, inspector, transfer tray, previews, authentication, and responsive dark/light layouts.
+- Frontend composite keys, verified mutation guards, cancellation, and bounded thumbnail caching are implemented; backend thumbnail acquisition and disk identity remain research prerequisites for AI indexing.
+- GitHub Actions validates and packages native and legacy Windows builds. See the workflow history for current test results rather than treating this section as live status.
+- Local AI search remains a proposed future feature. Do not download models, index user media, or implement the research roadmap unless the owner requests it.
