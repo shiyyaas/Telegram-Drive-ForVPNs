@@ -34,6 +34,11 @@ pub struct Inventory {
     pub folder_id: Option<i64>,
     /// Highest message ID we have seen; new messages are always above it.
     pub highest_id: i32,
+    /// Highest message ID ever *scanned*, media or not. Head reconciliation reads
+    /// above this, so a folder whose recent messages carry no media still catches
+    /// up instead of being re-walked or ignored.
+    #[serde(default)]
+    pub head_id: i32,
     /// True once we have walked the folder to its beginning.
     pub complete: bool,
     /// Lowest message ID we have scanned. Every message at or below it has been
@@ -51,6 +56,7 @@ impl Inventory {
             version: INVENTORY_VERSION,
             folder_id,
             highest_id: 0,
+            head_id: 0,
             complete: false,
             scan_cursor: 0,
             synced_at: 0,
@@ -63,6 +69,16 @@ impl Inventory {
 ///
 /// Newest first, de-duplicated by message ID, high-water mark advanced to the
 /// highest ID seen. Returns how many items were actually new.
+/// Records that `id` has been scanned, whichever direction the walk went.
+pub fn note_scanned(inventory: &mut Inventory, id: i32) {
+    if id > inventory.head_id {
+        inventory.head_id = id;
+    }
+    if inventory.scan_cursor == 0 || id < inventory.scan_cursor {
+        inventory.scan_cursor = id;
+    }
+}
+
 pub fn merge_head(inventory: &mut Inventory, incoming: Vec<InventoryItem>) -> usize {
     // One index and one sort for the whole batch: a per-item linear scan made an
     // initial walk of a large folder quadratic.
@@ -122,7 +138,7 @@ pub fn remove_items(inventory: &mut Inventory, ids: &[i32]) -> usize {
 /// second save silently discarded the first one's new items. The lock is per
 /// (account, folder), so different folders still proceed in parallel.
 pub struct InventoryLocks {
-    inner: Mutex<std::collections::HashMap<(i64, Option<i64>), Arc<Mutex<()>>>>,
+    inner: Mutex<std::collections::HashMap<(i64, Option<i64>), std::sync::Weak<Mutex<()>>>>,
 }
 
 impl InventoryLocks {
@@ -132,12 +148,18 @@ impl InventoryLocks {
         }
     }
 
+    /// Returns the lock for a folder, creating it on first use. Entries are held
+    /// weakly and dropped once no request is using them, so browsing many folders
+    /// or accounts does not grow this registry forever.
     pub async fn for_folder(&self, account: i64, folder: Option<i64>) -> Arc<Mutex<()>> {
         let mut guard = self.inner.lock().await;
-        guard
-            .entry((account, folder))
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
+        guard.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = guard.get(&(account, folder)).and_then(|w| w.upgrade()) {
+            return existing;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        guard.insert((account, folder), Arc::downgrade(&lock));
+        lock
     }
 }
 
@@ -323,13 +345,27 @@ mod tests {
     }
 
     #[test]
-    fn merging_a_large_batch_stays_linear() {
+    fn scanning_text_messages_advances_the_head_without_storing_items() {
+        // A folder whose newest messages are text must still record how far it has
+        // read, otherwise the next listing has no mark to catch up from.
+        let mut inventory = Inventory::new(Some(7));
+        assert_eq!(inventory.head_id, 0);
+
+        note_scanned(&mut inventory, 900);
+        note_scanned(&mut inventory, 950);
+
+        assert_eq!(inventory.head_id, 950);
+        assert_eq!(inventory.scan_cursor, 900);
+        assert_eq!(inventory.highest_id, 0);
+        assert!(inventory.items.is_empty());
+    }
+
+    #[test]
+    fn merging_a_large_batch_deduplicates() {
         let mut inventory = Inventory::new(None);
         merge_head(&mut inventory, (1..=2_000).rev().map(|i| item(i, "a")).collect());
 
-        let start = std::time::Instant::now();
         let added = merge_head(&mut inventory, (1..=2_000).rev().map(|i| item(i, "a")).collect());
-        println!("re-merged 2000 duplicates in {:?}", start.elapsed());
 
         assert_eq!(added, 0);
         assert_eq!(inventory.items.len(), 2_000);

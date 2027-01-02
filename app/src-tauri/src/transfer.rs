@@ -129,18 +129,33 @@ pub fn publish(partial: &Path, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Temporary name used for a cross-volume publication, next to the destination.
+/// Temporary name used for a publication, next to the destination.
+///
+/// The process ID alone is not enough: two downloads of different files into the
+/// same name, or two saves of the same inventory, would share a staging path and
+/// could publish each other's bytes. A process-wide counter makes it unique.
 fn staging_path(destination: &Path) -> PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = destination
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("download");
-    destination.with_file_name(format!(".{}.{}.tdpart", name, std::process::id()))
+    destination.with_file_name(format!(
+        ".{}.{}-{}.tdpart",
+        name,
+        std::process::id(),
+        sequence
+    ))
 }
 
 fn copy_verified(source: &Path, staging: &Path) -> Result<(), String> {
-    fs::copy(source, staging)
-        .map_err(|e| format!("Cannot copy to {}: {}", staging.display(), e))?;
+    if let Err(e) = fs::copy(source, staging) {
+        // A disk-full or interrupted copy must not leave a staging file behind:
+        // it would consume destination space and make the retry fail again.
+        let _ = fs::remove_file(staging);
+        return Err(format!("Cannot copy to {}: {}", staging.display(), e));
+    }
     let copied = fs::metadata(staging).map(|m| m.len()).unwrap_or(0);
     let expected = fs::metadata(source).map(|m| m.len()).unwrap_or(0);
     if copied != expected {
@@ -151,6 +166,20 @@ fn copy_verified(source: &Path, staging: &Path) -> Result<(), String> {
             copied,
             expected
         ));
+    }
+    // Make the copied bytes durable before the rename publishes them; otherwise a
+    // power loss could leave a destination whose content never reached the disk.
+    match File::open(staging) {
+        Ok(file) => {
+            if let Err(e) = file.sync_all() {
+                let _ = fs::remove_file(staging);
+                return Err(format!("Cannot flush {}: {}", staging.display(), e));
+            }
+        }
+        Err(e) => {
+            let _ = fs::remove_file(staging);
+            return Err(format!("Cannot reopen {}: {}", staging.display(), e));
+        }
     }
     Ok(())
 }

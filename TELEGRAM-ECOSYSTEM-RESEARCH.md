@@ -259,8 +259,9 @@ signal to subscribe to.
 
 This branch now ships a JSON inventory per account and folder
 ([INVENTORY-QUEUE-RESEARCH.md](INVENTORY-QUEUE-RESEARCH.md)). A listing reconciles
-only the messages above the stored high-water mark, and mutations keep the store
-correct. The SQLite layer and a `changed(ids)` feed for an indexer are still
+the messages above the last scanned one and serves the requested slice from the
+store; older history beyond the cached range is still paged on demand, so the
+first visit to a deep page walks Telegram. Mutations keep the store correct. The SQLite layer and a `changed(ids)` feed for an indexer are still
 future work, so the change signal remains unimplemented.
 
 ### 13. Playback: where our approach actually stands
@@ -317,7 +318,7 @@ future port should be reviewed for this module first.
 |---|---|---|---|---|---|---|
 | Atomic verified downloads + partial guard (upstream `download.rs`, `atomic_fs.rs`) | **Yes** — `transfer.rs`, §12.1 | Independent re-implementation of the design; small and self-contained | Download writes to a private partial path, verifies declared size, publishes atomically | Yes | Yes | Fixes silent corruption at negligible cost |
 | Declared-size accounting for photos | **Yes** — `utils::media_declared_size` | Independent | Use the real media size accessors | Yes | Yes | Correct bandwidth statistics |
-| Upload attributes + thumbnail (upstream, plus our original-media study) | **Yes** (images and MP4 attributes) — `media_meta.rs`, §12.2 | Independent; `image`/`zune-jpeg` are permissive | Generate thumbnail and attributes before `send_message`, keep `force_file` | Yes | Yes | Previews everywhere; full decode costs 121–136 ms for a 12 MP image (§5.1 of the original-media study), and the shipping code does a full decode |
+| Upload attributes + thumbnail (upstream, plus our original-media study) | **Yes** (images and MP4 attributes) — `media_meta.rs`, §12.2 | Independent; `image`/`zune-jpeg` are permissive | Generate thumbnail and attributes before `send_message`, keep `force_file` | Yes | Yes | Telegram shows a thumbnail for our JPEG/PNG uploads only: video, GIF, WebP and HEIC get attributes but no generated thumbnail. Full decode costs 121–136 ms for a 12 MP image (§5.1 of the original-media study) and the shipping code does a full decode |
 | Local inventory with revisions and dirty sets (upstream `file_inventory.rs`) | **Partly** — JSON store per account and folder with high-water reconciliation, `inventory.rs`, §12.3 | Independent re-implementation | High-water ids ship; SQLite and `changed(ids)` notifications are the remaining work | Yes | Yes | Fewer round trips; the SQLite step is the prerequisite for search invalidation |
 | Durable transfer queue with restart recovery (upstream `transfer_engine.rs`) | No | Independent; schema ideas only | Queue table, job states, persisted flood deadlines | Yes | Needed for mobile | Transfers survive crashes and reboots |
 | Flood-wait journal (upstream `commands/flood/*`) | Partially — in-memory backoff only | Independent | Persist `FLOOD_WAIT` deadlines per scope | Yes | Yes | No thundering retries after restart |

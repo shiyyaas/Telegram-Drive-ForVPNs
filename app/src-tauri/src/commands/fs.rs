@@ -138,6 +138,8 @@ pub async fn cmd_delete_folder(
   }
   state.peer_cache.lock().await.remove(&folder_id);
   if let Some(account) = current_account_id(&client, state).await {
+    let lock = app_state.inventory_locks.for_folder(account, Some(folder_id)).await;
+    let _guard = lock.lock().await;
     inventory_store().remove(account, Some(folder_id));
   }
   (StatusCode::OK, Json(true)).into_response()
@@ -266,7 +268,7 @@ pub async fn cmd_upload_file(
   };
 
   let account = current_account_id(&client, state).await;
-  remember_upload(account, folder_id, sent.id(), &display_name, size, &probe).await;
+  remember_upload(&app_state.inventory_locks, account, folder_id, sent.id(), &display_name, size, &probe).await;
 
   // The thumbnail is a second upload, so it counts against the daily budget too.
   let uploaded_thumbnail_bytes = if thumbnail_sent { thumbnail_bytes } else { 0 };
@@ -295,6 +297,7 @@ async fn upload_thumbnail(
 /// Records a finished upload in the local inventory so the next navigation does
 /// not have to re-read Telegram to show it.
 async fn remember_upload(
+  locks: &crate::inventory::InventoryLocks,
   account: Option<i64>,
   folder_id: Option<i64>,
   message_id: i32,
@@ -302,11 +305,18 @@ async fn remember_upload(
   size: u64,
   probe: &media_meta::MediaProbe,
 ) {
-  let store = InventoryStore::new(crate::data_dir().join("inventory"));
-  let account_key = account.unwrap_or(0);
+  // No account, no cache: writing to a shared bucket would hand one account's
+  // listing to another.
+  let Some(account_key) = account else {
+    return;
+  };
+  let lock = locks.for_folder(account_key, folder_id).await;
+  let _guard = lock.lock().await;
+  let store = inventory_store();
   let mut inventory = store
     .load(account_key, folder_id)
     .unwrap_or_else(|| Inventory::new(folder_id));
+  inventory::note_scanned(&mut inventory, message_id);
   inventory::insert_item(
     &mut inventory,
     InventoryItem {
@@ -374,14 +384,23 @@ pub async fn cmd_delete_file(
     return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
   }
   let account = current_account_id(&client, state).await;
-  forget_messages(account, folder_id, &[message_id]);
+  forget_messages(&app_state.inventory_locks, account, folder_id, &[message_id]).await;
   (StatusCode::OK, Json(true)).into_response()
 }
 
 /// Prunes deleted messages from the local inventory.
-fn forget_messages(account: Option<i64>, folder_id: Option<i64>, ids: &[i32]) {
+async fn forget_messages(
+  locks: &crate::inventory::InventoryLocks,
+  account: Option<i64>,
+  folder_id: Option<i64>,
+  ids: &[i32],
+) {
+  let Some(account_key) = account else {
+    return;
+  };
+  let lock = locks.for_folder(account_key, folder_id).await;
+  let _guard = lock.lock().await;
   let store = inventory_store();
-  let account_key = account.unwrap_or(0);
   if let Some(mut inventory) = store.load(account_key, folder_id) {
     inventory::remove_items(&mut inventory, ids);
     if let Err(e) = store.save(account_key, &mut inventory) {
@@ -595,10 +614,14 @@ pub async fn cmd_move_files(
     return (StatusCode::INTERNAL_SERVER_ERROR, format!("Delete original failed: {}", e)).into_response();
   }
   let account = current_account_id(&client, state).await;
-  forget_messages(account, source_folder_id, &message_ids);
-  // Forwarding creates new message IDs in the target, so its cached listing is
-  // dropped rather than guessed at.
-  inventory_store().remove(account.unwrap_or(0), target_folder_id);
+  if let Some(account) = account {
+    forget_messages(&app_state.inventory_locks, Some(account), source_folder_id, &message_ids).await;
+    // Forwarding creates new message IDs in the target, so its cached listing is
+    // dropped rather than guessed at.
+    let lock = app_state.inventory_locks.for_folder(account, target_folder_id).await;
+    let _guard = lock.lock().await;
+    inventory_store().remove(account, target_folder_id);
+  }
   (StatusCode::OK, Json(true)).into_response()
 }
 
@@ -659,7 +682,10 @@ pub async fn cmd_get_files(
     Some(account) => account,
     None => {
       log::warn!("Account ID unresolved; serving folder {:?} without the inventory cache", folder_id);
-      return match network_page(&client, &peer, folder_id, cursor, offset, limit).await {
+      // The cursor already positions the iterator, so the numeric offset must not
+      // be applied on top of it.
+      let skip = if cursor.is_some() { 0 } else { offset };
+      return match network_page(&client, &peer, folder_id, cursor, skip, limit).await {
         Ok(page) => (StatusCode::OK, Json(page)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
       };
@@ -721,7 +747,7 @@ async fn network_page(
   peer: &Peer,
   folder_id: Option<i64>,
   cursor: Option<i32>,
-  offset: usize,
+  skip: usize,
   limit: usize,
 ) -> Result<FilePage, String> {
   let mut iterator = client.iter_messages(peer);
@@ -729,16 +755,19 @@ async fn network_page(
     iterator = iterator.offset_id(id);
   }
 
-  let wanted = offset + limit;
-  let mut files: Vec<FileMetadata> = Vec::new();
-  let mut seen = 0usize;
+  let wanted = skip + limit;
+  let mut collected: Vec<FileMetadata> = Vec::new();
+  let mut scanned = 0usize;
   let mut exhausted = false;
-  while seen < wanted {
+  // Text and service messages must not consume the page budget, so the loop runs
+  // until enough *files* are collected. The message budget only exists to stop a
+  // pathological folder from scanning forever in one request.
+  while collected.len() < wanted && scanned < INVENTORY_BATCH * INVENTORY_MAX_BATCHES_PER_CALL {
     match iterator.next().await {
       Ok(Some(message)) => {
-        seen += 1;
+        scanned += 1;
         if let Some(item) = inventory_item_from_message(&message) {
-          files.push(file_metadata_from_item(item, folder_id));
+          collected.push(file_metadata_from_item(item, folder_id));
         }
       }
       Ok(None) => {
@@ -749,13 +778,13 @@ async fn network_page(
     }
   }
 
-  let page: Vec<FileMetadata> = files.into_iter().skip(offset).take(limit).collect();
+  let page: Vec<FileMetadata> = collected.into_iter().skip(skip).take(limit).collect();
   let next_cursor = page.last().map(|file| file.id as i32);
   let total = page.len() as i32;
   Ok(FilePage {
     files: page,
     has_more: !exhausted || total as usize == limit,
-    next_offset: (offset + total as usize) as i32,
+    next_offset: (skip + total as usize) as i32,
     total_fetched: total,
     next_cursor,
   })
@@ -773,31 +802,37 @@ async fn reconcile_inventory(
   inventory: &mut Inventory,
   items_needed: usize,
 ) -> Result<(), String> {
-  if inventory.highest_id == 0 {
-    // First visit (or a refresh): walk down from the newest message until the
-    // requested page is filled or the folder ends.
+  if inventory.head_id == 0 {
+    // Never scanned: walk down from the newest message until the requested page
+    // is filled or the folder ends.
     walk_older(client, peer, inventory, items_needed).await?;
     return Ok(());
   }
 
-  // Catch up on everything above the high-water mark. Reading only the newest
-  // batch and then advancing the mark would drop the messages in between, so the
-  // loop runs until it reaches the previous mark, or asks for a rebuild.
-  let previous_high_water = inventory.highest_id;
+  // Catch up on everything above the last scanned message. The loop runs until it
+  // reaches that mark, or asks for a rebuild: capping it and then advancing the
+  // mark would silently drop everything in between. The budget counts every
+  // scanned message, so a burst of text or service messages cannot make each
+  // listing re-read the whole head.
+  let previous_head = inventory.head_id;
   let mut iterator = client.iter_messages(peer);
   let mut incoming = Vec::new();
+  let mut scanned = 0usize;
   let mut reached_known_history = false;
   loop {
     match iterator.next().await {
       Ok(Some(message)) => {
-        if message.id() <= previous_high_water {
+        let id = message.id();
+        if id <= previous_head {
           reached_known_history = true;
           break;
         }
+        scanned += 1;
+        inventory::note_scanned(inventory, id);
         if let Some(item) = inventory_item_from_message(&message) {
           incoming.push(item);
         }
-        if incoming.len() >= INVENTORY_CATCH_UP_MAX {
+        if scanned >= INVENTORY_CATCH_UP_MAX {
           break;
         }
       }
@@ -857,11 +892,9 @@ async fn walk_older(
         Ok(Some(message)) => {
           fetched += 1;
           let scanned_id = message.id();
+          inventory::note_scanned(inventory, scanned_id);
           if let Some(item) = inventory_item_from_message(&message) {
             inventory::insert_item(inventory, item);
-          }
-          if inventory.scan_cursor == 0 || scanned_id < inventory.scan_cursor {
-            inventory.scan_cursor = scanned_id;
           }
         }
         Ok(None) => {

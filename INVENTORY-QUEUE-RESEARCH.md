@@ -49,7 +49,7 @@ budget that uploads and downloads also need.
 We cannot adopt upstream's SQLite design directly. Upstream is GPL-3.0, so reusing
 its code would put this project under GPL-3.0's distribution obligations, which
 the owner has not chosen; the analysis is in
-[TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#10-licences-what-we-may-and-may-not-reuse).
+[TELEGRAM-ECOSYSTEM-RESEARCH.md](TELEGRAM-ECOSYSTEM-RESEARCH.md#10-licensing-the-blocking-facts).
 Adding `rusqlite` plus migrations to a 6 MiB installer is also a larger change
 than the problem requires today.
 
@@ -160,10 +160,12 @@ What we deliberately do not build yet:
    went through.
 2. Composite identity is `(source folder, message id)`; inventories are keyed by
    the same pair, so a message moving between folders cannot collide.
-3. A stale inventory can never hide a newer message: catch-up reads above
-   `highest_id` before serving, and continues until it reaches the previous mark
-   instead of stopping after one batch. More than 2 000 new messages triggers a
-   full rebuild, because advancing the mark over unread messages would drop them.
+3. A stale inventory can never hide a newer message: catch-up reads above the
+   last *scanned* message (`head_id`, which advances for text and service messages
+   too, not only media) and continues until it reaches that mark instead of
+   stopping after one batch. Scanning 2 000 messages without reaching the mark
+   triggers a full rebuild, because advancing it over unread messages would drop
+   them.
 4. A corrupt inventory is rebuilt, and a rebuild never blocks the request beyond
    the normal `getHistory` cost.
 5. Account scoping protects privacy: another account's inventory is never read,
@@ -178,7 +180,7 @@ What we deliberately do not build yet:
 | Criterion | Status | Evidence |
 |---|---|---|
 | Browsing an unchanged folder needs one catch-up request, or zero | Implemented, **not measured live** | Requires a Telegram account; the code path reads `limit(200)` above `highest_id` |
-| A page slice comes from the inventory, not from a history walk | Implemented and unit-tested | `serving_a_page_from_a_large_inventory_is_cheap`: 2 000 items from a 5 000-item inventory in 439.53 µs (debug build, this machine). One bounded head request still runs per listing |
+| A page slice comes from the inventory, not from a history walk | Implemented and unit-tested | `serving_a_page_from_a_large_inventory_is_cheap`: 2 000 items from a 5 000-item inventory in 439.53 µs (debug build, this machine). One bounded head request still runs per listing, and pages beyond the cached range fetch older history lazily |
 | Uploads, deletes and moves appear on the next load | Implemented, **not measured live** | `insert_item`, `remove_items`, target invalidation |
 | Existing data directories keep working | Implemented | Additive `inventory/`, `transfers/`, `tmp/` directories only |
 | The inventory file is never partially written | Implemented and unit-tested | `atomic_write_leaves_previous_content_on_success_only` |
