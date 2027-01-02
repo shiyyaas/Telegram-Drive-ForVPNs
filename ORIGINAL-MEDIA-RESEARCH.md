@@ -722,6 +722,24 @@ Memory is the constraint that matters on 4 GB machines: the difference between
 when several thumbnails are generated concurrently. Concurrency should therefore
 be bounded to one or two decodes at a time, independent of CPU count.
 
+#### 18.1 Application size, measured
+
+Public release assets from the same day give a concrete size comparison:
+
+| Build | Installer | Note |
+|---|---:|---|
+| Ours, v1.3.0 | **6 569 322 B (6.3 MiB)** | Tauri shell plus our Rust backend, no FFmpeg, no libVLC |
+| Upstream v5.0.0, Windows x64 | 37 020 067 B (35.3 MiB) | Bundles the video pipeline that enables fMP4 remux and transcode fallback |
+| Upstream v5.0.0, Debian package | 27 675 426 B | Linux equivalent of the same feature set |
+| Upstream v5.0.0, AppImage | 103 393 784 B | Includes the full runtime |
+
+The 5.6× Windows difference is the price of the media pipeline, not of the file
+manager. This is the key trade-off for older Windows machines on slow VPNs: our
+installer stays small and starts quickly, and we get broad playback only by
+either using the OS codecs through the WebView or by accepting a much larger
+artifact. Any proposal to bundle FFmpeg must state the new installer size and
+license obligations before it is accepted.
+
 ### 19. AI search: the prerequisites are now closed (with one exception)
 
 [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) listed two prerequisites: a
