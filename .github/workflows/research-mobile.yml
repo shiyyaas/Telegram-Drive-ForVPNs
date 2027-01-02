@@ -216,6 +216,7 @@ jobs:
           SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
           echo "SDK=$SDK" >> "$GITHUB_ENV"
           ADB="$SDK/platform-tools/adb"
+          echo "ADB=$ADB" >> "$GITHUB_ENV"
           IMAGE="$SDK/system-images/android-34/google_apis/x86_64"
           if [ ! -d "$IMAGE" ]; then
             "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "system-images;android-34;google_apis;x86_64" < /dev/null
