@@ -4,6 +4,27 @@
 **Status:** Research for a future feature, not approved for implementation or release. No models were downloaded, no user files were accessed, and no runtime benchmarks have been performed.  
 **Related:** [Design.md](Design.md) · [IMPLEMENTATION-RESEARCH.md](IMPLEMENTATION-RESEARCH.md)
 
+## Prerequisite update (original-media study)
+
+[ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) now answers the two
+requirements this study listed as prerequisites for indexing:
+
+- **Thumbnail coverage.** A document thumbnail is a sender-supplied field
+  (`inputMediaUploadedDocument.thumb`), which the pinned Grammers revision
+  already exposes through `InputMessage::thumbnail`. Generating one at upload
+  costs ~65–140 ms of CPU, ~15–25 MB of RAM and ~8 KB of transfer for a 12–24 MP
+  photo when reduced-IDCT decoding is used (measured on both CI runners), so a
+  thumbnail can exist for every file this app uploads instead of only for files
+  Telegram happened to render.
+- **Metadata for filtering.** Capture time, camera, lens and GPS are readable
+  from the file in microseconds and stay local and account-scoped, giving the
+  index date/camera facets without any network dependency.
+
+What does not change: model licensing, quantisation, embedding quality and
+retrieval accuracy (`Recall@K`, `nDCG`) must still be measured on this project's
+own fixtures before any AI feature is proposed, and ordinary file search must
+stay fully usable without AI.
+
 ## 1. Executive decision
 
 Build optional, fully local search in stages. Keep ordinary search functional without AI or an internet connection to a model provider. Use an account-scoped SQLite catalog and bounded background indexing, with Rust inference via ONNX Runtime as the preferred architecture. Do not introduce an external AI service, Python installation, Docker dependency, separate vector database server, or model weights in the installer.

@@ -26,7 +26,8 @@ Telegram Drive (Optimized for VPNs) is a local-first desktop/web interface for o
 | [IMPLEMENTATION-RESEARCH.md](IMPLEMENTATION-RESEARCH.md) | Frontend redesign, gallery algorithms, VPN data correctness, and verification plan | Research completed; core redesign released in v1.2.0 |
 | [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md) | Eagle and open-source alternatives, thumbnail indexing, local models, storage, privacy, evaluation and roadmap | Research completed; thumbnail/cache prerequisites resolved in v1.3.0; model evaluation and runtime benchmarks pending |
 | [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) | Telegram thumbnail variants, cache identity and bounds, listing pagination, and remaining transport costs | Implemented and unit-tested in v1.3.0; live VPN measurements pending |
-| [Original-media thumbnail, preview and metadata checklist](MEDIA-CACHE-RESEARCH.md#10-future-research-original-media-thumbnails-previews-and-metadata) | Uncompressed photos and videos sent as Telegram files, video thumbnails, fallback decoding, preserved metadata and quality | Pending research; not approved for implementation |
+| [ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) | Original-byte and metadata preservation, why document uploads carry no thumbnail, measured client-side thumbnail cost, bounded partial reads for video previews, format and decoder licensing, inspector metadata | Research completed; measured on CI; no implementation approved |
+| [Original-media checklist](MEDIA-CACHE-RESEARCH.md#10-future-research-original-media-thumbnails-previews-and-metadata) | Working checklist derived from the same gap analysis | Items answered in ORIGINAL-MEDIA-RESEARCH.md; live-Telegram verification still open |
 | [MOBILE-APP-RESEARCH.md](MOBILE-APP-RESEARCH.md) | Android-first feasibility, shared architecture, Telegram integration, mobile UX, transfer lifecycle, media/AI, security, benchmarking and distribution | Research plan; not yet evaluated or approved for implementation |
 
 Update this index when adding or extending research. Document unresolved blockers, experiment conditions, measured results, sources, limitations, and recommendations in the relevant study or a linked issue-specific research document.
@@ -36,5 +37,6 @@ Update this index when adding or extending research. Document unresolved blocker
 - [README.md](README.md) — features, architecture, installation, and usage
 - [AGENTS.md](AGENTS.md) — mandatory research, engineering, remote-build, release, and GitHub delivery rules
 - [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) — thumbnail acquisition, cache identity and bounds, listing pagination
+- [ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) — original-media fidelity, client-side thumbnails, video previews, metadata
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [Desktop README](desktop/README.md) — native Windows desktop packaging and application behavior

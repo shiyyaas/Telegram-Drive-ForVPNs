@@ -176,6 +176,22 @@ Reuse terms: Telegram documentation is linked and summarised, not copied. Gramme
 
 In the released v1.3.0 source, the [backend](app/src-tauri/src/commands/preview.rs) supports both Telegram photos and document thumbnails, selecting a small declared variant without downloading the original. If no usable thumbnail exists, it returns an empty result. The [gallery card](app/src/components/dashboard/FileCard.tsx) currently requests thumbnails for image filenames, not videos. The [preview modal](app/src/components/dashboard/PreviewModal.tsx) supports image and PDF previews; audio/video use separate playback. Therefore media sent as an original file may show an image thumbnail if Telegram supplies one, but coverage and codec compatibility are not established by live tests.
 
+### Where the checklist is answered
+
+The findings, measurements and decisions for every item below are in
+[ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md). In short:
+
+| Item | Outcome |
+|---|---|
+| Original uploads and preservation | Documents with `force_file: true` keep the original bytes; photos sent as photos are re-compressed by Telegram (FAQ). Our uploads already take the lossless path, but carry no thumbnail and no media attributes. |
+| Telegram thumbnail coverage | A document thumbnail is a **sender-supplied field** (`inputMediaUploadedDocument.thumb`), not a server output. With `thumb: None`, none of our files has a cover in any client. |
+| Gallery support | Blocked on the missing thumbnail data rather than on rendering; the gallery already requests variants when they exist. |
+| Local fallback thumbnails | Measured: reduced-IDCT decoding yields the same 320 px JPEG in ~47 % less time and 88–90 % less memory than a full decode; video previews need ~45–50 KB of windowed reads, not the whole file. |
+| Original-media preview and streaming | Loopback Range streaming already exists; HEIC is unreadable in WebView2 and must be decoded in Rust; RAW previews should come from the embedded JPEG. |
+| Metadata inspector and search | Capture time, camera and GPS are available only after reading the file; they must be opt-in, local, and clearly separated from the Telegram message date. |
+| Reliability, cost and evaluation | CI measurements for both runners are recorded with conditions and limitations; no live-Telegram or low-spec device numbers exist yet. |
+| Cache and privacy | `upload.getFileHashes` gives per-chunk SHA-256 for integrity; derived previews and metadata stay in the account-scoped cache and are deleted on logout. |
+
 ### Research checklist
 
 - [ ] **Original uploads and preservation.** Investigate how Telegram's photo/video and document upload paths affect quality, bytes, filename, EXIF, XMP, IPTC, ICC profiles, GPS, capture date, camera settings, video container metadata, orientation and rotation. Audit our own upload and download paths. Verify preservation using SHA-256 comparisons and metadata inspection on properly licensed or synthetic fixtures. Distinguish message dates from original capture dates and missing metadata from inferred values.
