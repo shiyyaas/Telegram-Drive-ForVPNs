@@ -1,17 +1,15 @@
-## Native Windows desktop release
+## Visual workspace redesign
 
-Telegram Drive now opens in a dedicated Tauri 2 Windows application window. The bundled React frontend and Rust backend run locally, without opening a separate browser or console.
+- Original three-pane desktop workspace with resizable sidebar and details inspector, dark/light themes and saved layout preferences.
+- Grid, list, justified and waterfall gallery modes, thumbnail size control and unified transfer tray.
+- Restyled authentication, settings, previews, dialogs and keyboard navigation.
+- Hardened file identity and move/drop checks, Drive-scoped search, bounded thumbnail cache and logout isolation.
+- Queued transfers can be cancelled; active server transfers finish and report their actual result.
 
-- Automatic startup and shutdown of the local backend.
-- Windows file picker, external drag-and-drop support, and tray controls.
-- Local-only API and media listeners.
-- Existing Telegram data directory remains in place: `%LOCALAPPDATA%\TelegramDrive\data` (or a configured `DATA_DIR`).
-- Per-user NSIS installer with WebView2 installation support.
-
-Close the previous browser-based server before launching the native version. The application shares the session directory, but WebView2 uses a separate profile for browser UI preferences and transfer queues. No personal files, Telegram sessions or credentials are included in this release.
+Your existing Telegram session directory remains unchanged: `%LOCALAPPDATA%\TelegramDrive\data` (or your configured DATA_DIR). Close the previous application before installing. The native Windows x64 installer is unsigned; signed automatic updates are not enabled.
 
 ### Verification
 
-[Native Windows build and logs](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/runs/53124039523) passed React compilation, Rust tests, backend and Tauri compilation, installer installation, WebView page load, loopback binding and shutdown checks. The installer is unsigned; signed auto-updates are not enabled. Real Telegram login, drag-and-drop, transfers and playback still need interactive testing.
+Publication requires successful [application validation](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/runs/53255398156), [Windows package validation](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/runs/53255397911), and [native installer build and smoke test](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/actions/runs/53255397907). The release includes the installer and its SHA-256 checksum.
 
-The [v1.1.8 browser-based release](https://github.com/shiyyaas/Telegram-Drive-ForVPNs/releases/tag/v1.1.8) remains available as a fallback.
+The safety tests use synthetic data. Live Telegram account operations, complete interactive accessibility, visual acceptance and low-end-hardware performance benchmarks have not been independently verified for this release.
