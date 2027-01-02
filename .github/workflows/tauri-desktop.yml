@@ -27,6 +27,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native-desktop
+          workspaces: |
+            app/src-tauri -> target
+            desktop/src-tauri -> target
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install frontend dependencies
         working-directory: app
         run: pnpm install --frozen-lockfile
@@ -51,12 +59,10 @@ jobs:
           Copy-Item app/src-tauri/icons/logo.ico desktop/src-tauri/icons/icon.ico
           if (-not (Test-Path desktop/src-tauri/payload/dist/index.html)) { throw "Frontend missing" }
           if (Get-ChildItem desktop/src-tauri/payload -Recurse -File | Where-Object { $_.Name -like 'telegram.session*' -or $_.Name -eq 'session_config.json' -or $_.Name -like '.env*' }) { throw "Unexpected private data" }
-      - name: Resolve Tauri lockfile
-        working-directory: desktop/src-tauri
+      - name: Verify committed Tauri lockfile exists
         shell: pwsh
         run: |
-          if (-not (Test-Path Cargo.lock)) { cargo generate-lockfile; if ($LASTEXITCODE -ne 0) { throw "Lockfile generation failed" } }
-          cargo check --locked
+          if (-not (Test-Path desktop/src-tauri/Cargo.lock)) { throw "Commit the Tauri Cargo.lock before building" }
       - name: Build native installer
         working-directory: desktop
         shell: pwsh
@@ -113,12 +119,11 @@ jobs:
           path: desktop/artifacts/
           if-no-files-found: error
       - name: Upload Tauri lockfile
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Tauri-Cargo-lock
           path: desktop/src-tauri/Cargo.lock
-          if-no-files-found: ignore
+          if-no-files-found: error
       - name: Collect runner-only logs
         if: always()
         shell: pwsh
@@ -133,25 +138,3 @@ jobs:
           path: desktop/smoke-logs/
           if-no-files-found: ignore
 
-  save-lock:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with:
-          name: Tauri-Cargo-lock
-          path: desktop/src-tauri
-      - name: Commit generated lockfile only
-        shell: bash
-        run: |
-          set -euo pipefail
-          git add desktop/src-tauri/Cargo.lock
-          if git diff --cached --quiet; then exit 0; fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Lock validated Tauri desktop dependencies'
-          git push origin HEAD:main

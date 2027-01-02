@@ -124,4 +124,11 @@ The backend is specifically engineered for unreliable or high-latency VPN tunnel
 
 ## Native Windows Desktop (Tauri 2)
 
-The native shell lives in `desktop/src-tauri/` and bundles the existing headless server and compiled React frontend as resources. Do not replace the old browser-based release until native acceptance testing is complete. Desktop builds run in GitHub Actions; commit the generated Tauri Cargo lockfile after validation. No signing keys or Telegram data are used for CI. Remote IPC permissions remain disabled; the local API and ordinary browser workflow are preserved. Signed automatic updates require a separate signing decision.
+The native shell lives in `desktop/src-tauri/` and bundles the existing headless server and compiled React frontend as resources. Do not replace the old browser-based release until native acceptance testing is complete. Desktop builds run in GitHub Actions using the committed Tauri Cargo lockfile; update and commit it with dependency changes before triggering a build. CI never generates or pushes a replacement lockfile. No signing keys or Telegram data are used for CI. Remote IPC permissions remain disabled; the local API and ordinary browser workflow are preserved. Signed automatic updates require a separate signing decision.
+
+## Build performance
+
+- Main-branch pushes containing only root Markdown or release metadata skip the application validation and legacy packaging workflows; manual runs and pull-request validation remain available. Source and workflow changes still trigger the corresponding checks.
+- CI and Windows packaging share a Rust dependency cache by toolchain, platform and Cargo dependency state. Native desktop builds use a separate cache for both Rust workspaces. Only successful main-branch runs save caches; application crates are rebuilt and tests still run. No user data, sessions or credentials are cached.
+- The locked native installer build performs compilation directly instead of first running a redundant `cargo check`. Tests, installation/startup checks, package access-control checks, checksums, lockfile artifacts and release provenance verification remain in place. Keep the separate validation and packaging workflows until a verified artifact-sharing redesign is approved; do not treat cache hits as release approval.
+- Baseline (v1.2.0, cold runner): native workflow 13m46s; app validation and legacy packaging approximately 7m each. Cache benefits require a successful warm-up and a comparable follow-up run; do not claim a speedup before measurement.

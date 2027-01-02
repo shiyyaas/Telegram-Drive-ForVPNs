@@ -3,6 +3,9 @@ name: Windows package
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'release/**'
   workflow_dispatch:
 
 permissions:
@@ -23,6 +26,13 @@ jobs:
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: backend-validation
+          workspaces: |
+            app/src-tauri -> target
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install dependencies
         working-directory: app
         run: pnpm install --frozen-lockfile
