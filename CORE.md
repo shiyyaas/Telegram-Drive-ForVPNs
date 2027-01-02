@@ -29,6 +29,7 @@ Telegram Drive (Optimized for VPNs) is a local-first desktop/web interface for o
 | [ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) | Original-byte and metadata preservation, why document uploads carry no thumbnail, measured client-side thumbnail cost, bounded partial reads for video previews, format and decoder licensing, inspector metadata | Research completed; measured on CI; no implementation approved |
 | [Original-media checklist](MEDIA-CACHE-RESEARCH.md#10-future-research-original-media-thumbnails-previews-and-metadata) | Working checklist derived from the same gap analysis | Items answered in ORIGINAL-MEDIA-RESEARCH.md; live-Telegram verification still open |
 | [MOBILE-APP-RESEARCH.md](MOBILE-APP-RESEARCH.md) | Android-first feasibility, shared architecture, Telegram integration, mobile UX, transfer lifecycle, media/AI, security, benchmarking and distribution | Research plan; not yet evaluated or approved for implementation |
+| [MOBILE-FINDINGS.md](MOBILE-FINDINGS.md) | Android audit, measured cross-compilation and runtime results, architecture comparison, background-transfer rules, storage, mobile UX, security and distribution gates | Findings recorded; no framework committed; prototype gate pending |
 
 Update this index when adding or extending research. Document unresolved blockers, experiment conditions, measured results, sources, limitations, and recommendations in the relevant study or a linked issue-specific research document.
 
@@ -38,5 +39,6 @@ Update this index when adding or extending research. Document unresolved blocker
 - [AGENTS.md](AGENTS.md) — mandatory research, engineering, remote-build, release, and GitHub delivery rules
 - [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) — thumbnail acquisition, cache identity and bounds, listing pagination
 - [ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) — original-media fidelity, client-side thumbnails, video previews, metadata
+- [MOBILE-APP-RESEARCH.md](MOBILE-APP-RESEARCH.md) and [MOBILE-FINDINGS.md](MOBILE-FINDINGS.md) — Android feasibility plan and its findings
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [Desktop README](desktop/README.md) — native Windows desktop packaging and application behavior

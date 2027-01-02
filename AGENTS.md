@@ -49,6 +49,7 @@ Run all official project builds, automated build validation, research builds, an
 | [Publish verified Tauri release](.github/workflows/publish-tauri-windows.yml) | Verify approved installer provenance and publish an explicit release |
 | [Publish verified Windows release](.github/workflows/publish-windows.yml) | Verify approved legacy package and publish an explicit release |
 | [Research media probe](.github/workflows/research-media.yml) | Research-only measurements for [ORIGINAL-MEDIA-RESEARCH.md](ORIGINAL-MEDIA-RESEARCH.md) on Linux and Windows; never validates or publishes the application |
+| [Research mobile core](.github/workflows/research-mobile.yml) | Research-only Android cross-compilation and emulator smoke tests for [MOBILE-FINDINGS.md](MOBILE-FINDINGS.md); never packages, signs or publishes an app |
 
 - Root Markdown-only and release metadata-only pushes skip automatic app validation and packaging. Manual runs and pull-request validation remain available; source and workflow changes trigger the appropriate checks.
 - CI and legacy Windows packaging share the Rust dependency cache; native builds use a separate cache covering both Rust workspaces. Only successful main-branch runs save caches. Application crates are rebuilt and tests still run.

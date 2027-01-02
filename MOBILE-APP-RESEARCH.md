@@ -2,7 +2,7 @@
 
 **Status:** Research backlog; not yet researched, benchmarked, or approved for implementation.  
 **Target under consideration:** Android first; assess iOS feasibility separately.  
-**Related:** [CORE.md](CORE.md) · [AGENTS.md](AGENTS.md) · [IMPLEMENTATION-RESEARCH.md](IMPLEMENTATION-RESEARCH.md) · [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) · [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md)
+**Related:** [CORE.md](CORE.md) · [AGENTS.md](AGENTS.md) · [MOBILE-FINDINGS.md](MOBILE-FINDINGS.md) · [IMPLEMENTATION-RESEARCH.md](IMPLEMENTATION-RESEARCH.md) · [MEDIA-CACHE-RESEARCH.md](MEDIA-CACHE-RESEARCH.md) · [AI-SEARCH-RESEARCH.md](AI-SEARCH-RESEARCH.md)
 
 ## 1. Research objective
 
@@ -11,6 +11,20 @@ Determine whether Telegram Drive can become a reliable, lightweight mobile app w
 The present product uses a React/TypeScript/Vite frontend, a headless Rust server with Axum/Actix and Grammers, and a Tauri 2 Windows shell. There is no approved mobile architecture. Existing Android icon assets alone do not establish that an Android app exists or that its runtime works.
 
 Start with a repository audit, including current code, build workflows, locked dependencies, existing studies and Git history. Research actual compatibility before committing to a framework.
+
+## Findings
+
+The evidence gathered against this plan — repository audit, measured Android
+cross-compilation and runtime results, architecture comparison, background
+transfer rules, storage, mobile UX, security and the prototype gate — is in
+[MOBILE-FINDINGS.md](MOBILE-FINDINGS.md). Read it before acting on this plan.
+
+Status of the checklist below: the stack evaluation (§2), Telegram session and
+cross-device semantics (§3), Android transfer and storage rules (§4), the media
+and metadata linkage (§6), security (§7) and the build feasibility (§8) are
+answered in the findings document. The open items are the ones that need a
+device or a prototype: Tauri mobile shell behaviour, measured low-end
+performance, and signed distribution.
 
 ## Contents
 
