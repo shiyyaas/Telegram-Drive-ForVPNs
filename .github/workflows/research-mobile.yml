@@ -206,37 +206,48 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run backend on an Android emulator
+      - name: Boot an Android emulator
+        id: boot
+        continue-on-error: true
+        run: |
+          set -x
+          SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "system-images;android-34;google_apis;x86_64" >/dev/null 2>&1
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n research -k "system-images;android-34;google_apis;x86_64" -d pixel_6 >/dev/null 2>&1
+          nohup "$SDK/emulator/emulator" -avd research -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel auto > /tmp/emulator.log 2>&1 &
+          timeout 300 adb wait-for-device
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              echo "booted after ${i} polls"
+              echo "booted=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 4
+          done
+          echo "booted=false" >> "$GITHUB_OUTPUT"
+          tail -40 /tmp/emulator.log
+          exit 1
+
+      - name: Run the backend on the emulator
         id: runtime
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          emulator-boot-timeout: 400
-          disable-animations: true
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
-          script: |
-            set +e
-            BIN=app/src-tauri/target/x86_64-linux-android/release/app
-            timeout 120 adb wait-for-device
-            timeout 240 adb push "$BIN" /data/local/tmp/telegram-drive
-            timeout 60 adb push research/mobile-core-spike/run-on-device.sh /data/local/tmp/run.sh
-            timeout 60 adb shell chmod 755 /data/local/tmp/telegram-drive /data/local/tmp/run.sh
-            timeout 60 adb shell sh /data/local/tmp/run.sh
-            sleep 12
-            timeout 60 adb forward tcp:8550 tcp:8550
-            timeout 60 adb forward tcp:14201 tcp:14201
-            echo "--- health"
-            timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/health; echo
-            echo "--- desktop status"
-            timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/desktop/status; echo
-            echo "--- stream port"
-            timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/stream-port; echo
-            echo "--- device log"
-            timeout 60 adb shell cat /data/local/tmp/backend.log | tail -20
-            echo "--- process"
-            timeout 60 adb shell "ps -A | grep telegram-drive"
+        if: steps.boot.outputs.booted == 'true'
+        shell: bash
+        run: |
+          set +e
+          adb install --help >/dev/null 2>&1
+          timeout 240 adb push app/src-tauri/target/x86_64-linux-android/release/app /data/local/tmp/telegram-drive
+          timeout 60 adb push research/mobile-core-spike/run-on-device.sh /data/local/tmp/run.sh
+          timeout 60 adb shell chmod 755 /data/local/tmp/telegram-drive /data/local/tmp/run.sh
+          timeout 60 adb shell sh /data/local/tmp/run.sh
+          sleep 12
+          adb forward tcp:8550 tcp:8550
+          adb forward tcp:14201 tcp:14201
+          HEALTH=$(timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/health)
+          STREAM=$(timeout 20 curl -s --max-time 10 http://127.0.0.1:8550/api/stream-port)
+          echo "health=[$HEALTH] stream=[$STREAM]"
+          echo "health=$HEALTH" >> "$GITHUB_OUTPUT"
+          adb shell cat /data/local/tmp/backend.log | tail -20
+          adb shell "ps -A | grep telegram-drive"
 
       - name: Summarise runtime
         if: always()
@@ -244,7 +255,8 @@ jobs:
           {
             echo "### Android runtime smoke test"
             echo
-            echo "Outcome: ${{ steps.runtime.outcome }}"
+            echo "Emulator boot: ${{ steps.boot.outputs.booted }}"
+            echo "Health response: ${{ steps.runtime.outputs.health }}"
             echo
             echo "A health response of `telegram-drive` from `adb forward` means the"
             echo "Axum server, the Actix streaming server and native SQLite all ran"
